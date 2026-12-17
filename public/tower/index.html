@@ -233,7 +233,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1,
+  spin: 0, hover: -1, grabFrom: null,
 };
 let sim = null, meshes = [];
 
@@ -326,6 +326,15 @@ function drop() {
 }
 
 // ---------------- puntero ----------------
+function startPull(i, h, e) {
+  controls.enabled = false;
+  G.held = i; G.act = 'pull';
+  dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
+  sim.grab(i, h.point);
+  canvas.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
+  hud();
+}
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), dragPlane = new THREE.Plane(), hit = new THREE.Vector3();
 function aim(e) {
   const r = canvas.getBoundingClientRect();
@@ -345,13 +354,14 @@ stage.addEventListener('pointerdown', e => {
       say(sim.onTower(i) ? 'Los dos pisos de arriba no se tocan' : 'Ese bloque ya no está en la torre');
       return;
     }
-    controls.enabled = false;
-    G.held = i; G.act = 'pull';
-    dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
-    sim.grab(i, h.point);
-    canvas.setPointerCapture?.(e.pointerId);
-    e.preventDefault();
-    hud();
+    const p = sim.pos(i); G.grabFrom = { x: p.x, y: p.y, z: p.z };
+    startPull(i, h, e);
+  } else if (G.act === 'paused') {
+    // el bloque empezado sigue siendo tuyo: se puede volver a agarrar aunque ya esté medio afuera
+    const hits = ray.intersectObjects(meshes, false);
+    const h = hits.find(x => x.object.userData.i === G.held);
+    if (h) startPull(G.held, h, e);
+    else if (hits.length) say('Primero termina de sacar el bloque que empezaste');
   } else if (G.act === 'place') {
     G.pressing = true; pickSlot();
   }
@@ -368,11 +378,19 @@ addEventListener('pointermove', e => {
     const h = ray.intersectObjects(meshes, false)[0];
     G.hover = h && sim.canGrab(h.object.userData.i) ? h.object.userData.i : -1;
     canvas.style.cursor = G.hover >= 0 ? 'grab' : '';
+  } else if (G.act === 'paused' && e.pointerType === 'mouse' && canAct()) {
+    const over = ray.intersectObjects(meshes, false).some(x => x.object.userData.i === G.held);
+    canvas.style.cursor = over ? 'grab' : '';
   }
 });
 function up() {
   if (G.act === 'pull') {
-    sim.release(); G.act = 'idle'; G.held = -1; controls.enabled = true; hud();
+    sim.release(); controls.enabled = true;
+    // si apenas lo tocaste (no se movió), puedes elegir otro; si ya lo empezaste a sacar, tienes que terminarlo
+    const p = sim.pos(G.held), f = G.grabFrom;
+    if (f && Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) < 0.2) { G.act = 'idle'; G.held = -1; }
+    else G.act = 'paused';
+    hud();
   } else if (G.act === 'place' && G.pressing) {
     pickSlot(); drop();
   }
@@ -422,7 +440,7 @@ function publish(force) {
   if (!force && now - G.pubAt < 66) return;
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'place', 'settle'].includes(G.act) ? G.held : -1 };
+    h: ['pull', 'paused', 'place', 'settle'].includes(G.act) ? G.held : -1 };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -532,6 +550,7 @@ function statusText() {
   return [{
     idle: `${who}${G.mode === 'local' ? 'arrastra' : 'Tu turno · arrastra'} un bloque flojo`,
     pull: 'Sácalo con calma…',
+    paused: 'Termina de sacar ese bloque · agárralo otra vez',
     place: 'Ahora ponlo arriba · toca un lugar libre',
     settle: 'Que no se caiga…',
   }[G.act] || '', false];
@@ -568,6 +587,11 @@ function frame(now) {
             sim.lift(G.held); G.act = 'place'; controls.enabled = false;
             canvas.style.cursor = 'pointer'; pickSlot(); hud();
           }
+        } else if (G.act === 'paused') {   // soltaste a medio sacar: el turno sigue con ese bloque
+          if (sim.isOut(G.held)) {
+            sim.lift(G.held); G.act = 'place'; controls.enabled = false;
+            canvas.style.cursor = 'pointer'; pickSlot(); hud();
+          } else if (sim.fallen(G.held)) lose();
         } else if (G.act === 'settle') {
           G.settleT += dt;
           if (sim.fallen()) lose();
