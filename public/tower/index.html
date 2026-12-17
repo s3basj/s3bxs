@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Derrumbe</title>
+<meta name="description" content="Derrumbe: torre de bloques de madera en 3D para dos personas. Saca un bloque, ponlo arriba y que no se caiga. En línea con un enlace o en el mismo dispositivo.">
+<meta property="og:title" content="Derrumbe">
+<meta property="og:description" content="Saca un bloque, ponlo arriba y que no se caiga. Juega en línea con un amigo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--felt:#0e3a2b;--deep:#082219;--wood:#e3ad6f;--ink:#fff8ee;--mute:#b9d3c6;--a:#ff6b4a;--b:#4fc3ff;--panel:rgba(5,24,17,.78)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--deep);color:var(--ink);font:16px/1.45 Fredoka,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:22px;min-height:44px;padding:0 18px;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid var(--wood);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0;touch-action:none;background:radial-gradient(120% 90% at 50% 30%,#155a41 0%,var(--felt) 45%,var(--deep) 100%)}
+#stage canvas{display:block;width:100%;height:100%}
+</style>
+<div id="stage"></div>
+
+<style>
+header{position:fixed;top:0;left:0;right:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;pointer-events:none;z-index:5}
+header>*{pointer-events:auto}
+.brand{font-weight:700;font-size:26px;letter-spacing:.2px;color:var(--wood);text-shadow:0 2px 0 #6b3d16;margin-right:4px;line-height:1}
+.pill{background:var(--panel);backdrop-filter:blur(8px);border-radius:22px;min-height:40px;display:flex;align-items:center;gap:8px;padding:0 14px;font-weight:500;font-size:15px}
+.chip{border:2px solid transparent;transition:border-color .2s,transform .2s}
+.chip i{width:12px;height:12px;border-radius:50%;flex:none}
+.chip.on{border-color:currentColor;transform:translateY(1px)}
+#pa{color:var(--a)}#pa i{background:var(--a)}
+#pb{color:var(--b)}#pb i{background:var(--b)}
+.chip b{color:var(--ink);font-weight:600;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip small{color:var(--mute);font-size:13px}
+#roomchip{gap:6px}
+#roomchip code{font:600 16px Fredoka,system-ui;letter-spacing:2px;color:var(--wood)}
+#roomchip button{min-height:32px;padding:0 10px;background:rgba(255,255,255,.1);font-size:13px}
+.spacer{flex:1}
+</style>
+<header>
+  <span class="brand">Derrumbe</span>
+  <span class="pill chip" id="pa"><i></i><b id="na">Jugador 1</b><small id="ta"></small></span>
+  <span class="pill chip" id="pb"><i></i><b id="nb">Jugador 2</b><small id="tb"></small></span>
+  <span class="pill" id="roomchip" hidden>Sala <code id="code"></code><button id="copy" type="button">Invitar</button></span>
+</header>
+
+<style>
+#hud{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 12px max(14px,env(safe-area-inset-bottom));pointer-events:none;z-index:5}
+#hud>*{pointer-events:auto}
+#msg{background:var(--panel);backdrop-filter:blur(8px);border-radius:26px;padding:12px 22px;font-size:18px;font-weight:600;text-align:center;max-width:min(560px,100%)}
+#msg.warn{color:#ffd2c6}
+#tip{color:var(--mute);font-size:14px;text-align:center;max-width:520px;text-shadow:0 1px 2px #000}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.ghost{background:var(--panel);backdrop-filter:blur(8px);color:var(--ink)}
+.go{background:var(--wood);color:#3a1f08}
+.go:hover{background:#f0bd80}
+</style>
+<div id="hud">
+  <div id="msg">Cargando la torre…</div>
+  <div id="tip">Los bloques flojos salen con poca fuerza. Si la línea se pone roja, suelta.</div>
+  <div class="row">
+    <button class="ghost" id="left" type="button" aria-label="Girar la vista a la izquierda">⟲</button>
+    <button class="go" id="again" type="button" hidden>Revancha</button>
+    <button class="ghost" id="leave" type="button">Menú</button>
+    <button class="ghost" id="right" type="button" aria-label="Girar la vista a la derecha">⟳</button>
+  </div>
+</div>
+
+<style>
+#lobby{position:fixed;inset:0;display:grid;place-items:center;padding:16px;z-index:10;background:radial-gradient(90% 70% at 50% 35%,rgba(14,58,43,.55),rgba(4,18,13,.92))}
+#lobby[hidden]{display:none}
+.card{width:min(440px,100%);background:#fff8ee;color:#22160c;border-radius:28px;padding:26px 24px 22px;box-shadow:0 24px 60px rgba(0,0,0,.45);max-height:100%;overflow:auto}
+.card h1{margin:0;font-size:44px;line-height:1.05;color:#8a4a17;font-weight:700}
+.card .sub{margin:6px 0 18px;color:#5c4a3a}
+.card label{display:block;font-size:14px;font-weight:600;color:#5c4a3a;margin:12px 0 6px}
+.card input{width:100%;min-height:46px;border-radius:14px;border:2px solid #e8d5bd;background:#fff;padding:0 14px;font-size:16px;color:#22160c}
+.card input#join{text-transform:lowercase;letter-spacing:3px;font-weight:600}
+.card .go{width:100%;margin-top:14px;font-size:17px}
+.card .alt{width:100%;margin-top:10px;background:#0e3a2b;color:#fff8ee}
+.joinrow{display:flex;gap:8px}
+.joinrow button{background:#e8d5bd;color:#22160c;flex:none}
+.or{display:flex;align-items:center;gap:10px;color:#9b8670;font-size:13px;margin:16px 0 0}
+.or::before,.or::after{content:"";height:1px;background:#e8d5bd;flex:1}
+#lmsg{min-height:20px;margin:12px 0 0;font-size:14px;color:#8a4a17}
+.fine{font-size:13px;color:#7a6654;margin:12px 0 0}
+.tower{display:flex;flex-direction:column-reverse;gap:3px;width:76px;float:right;margin:2px 0 0 12px}
+.tower span{height:9px;border-radius:2px;background:#e3ad6f;box-shadow:inset 0 -2px 0 #c58a4c}
+.tower span:nth-child(odd){background:repeating-linear-gradient(90deg,#e3ad6f 0 22px,#c58a4c 22px 25px)}
+.tower span.gap{background:repeating-linear-gradient(90deg,#e3ad6f 0 22px,transparent 22px 52px,#e3ad6f 52px)}
+</style>
+<div id="lobby">
+  <form class="card" id="lform" autocomplete="off">
+    <div class="tower" aria-hidden="true"><span></span><span></span><span class="gap"></span><span></span><span></span><span></span><span></span></div>
+    <h1>Derrumbe</h1>
+    <p class="sub">Saca un bloque, ponlo arriba y que no se caiga. Pierde quien tumba la torre.</p>
+    <label for="name">Tu nombre</label>
+    <input id="name" maxlength="16" placeholder="Por ejemplo, Sebas">
+    <button class="go" id="create" type="button" disabled>Crear sala en línea</button>
+    <label for="join">¿Te pasaron un código?</label>
+    <div class="joinrow"><input id="join" maxlength="8" placeholder="abcd" inputmode="text" autocapitalize="off"><button id="joinb" type="submit" disabled>Unirme</button></div>
+    <div class="or">o</div>
+    <button class="alt" id="local" type="button" disabled>Jugar aquí, por turnos</button>
+    <p id="lmsg">Cargando el motor de física…</p>
+    <p class="fine">Crea una sala y mándale el enlace a tu amigo: entra directo, sin cuenta. También puede escribir el código aquí.</p>
+  </form>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "@dimforge/rapier3d-compat":"https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Sim, ready, N } from '/tower/physics.js';
+
+const $ = id => document.getElementById(id);
+const other = s => (s === 'A' ? 'B' : 'A');
+
+// ---------------- escena ----------------
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+stage.appendChild(renderer.domElement);
+const canvas = renderer.domElement;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+camera.position.set(19, 12, 19);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 4.6, 0);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 8;
+controls.maxDistance = 38;
+controls.maxPolarAngle = Math.PI * 0.48;
+
+scene.add(new THREE.HemisphereLight('#fff4e0', '#123d2c', 0.9));
+const sun = new THREE.DirectionalLight('#fff0d8', 2.4);
+sun.position.set(9, 22, 7);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 60 });
+sun.shadow.bias = -0.0004;
+scene.add(sun);
+const fill = new THREE.DirectionalLight('#9fd6ff', 0.5);
+fill.position.set(-10, 8, -6);
+scene.add(fill);
+
+// mesa de paño con borde de madera
+function feltTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#17654a'; g.fillRect(0, 0, 256, 256);
+  for (let k = 0; k < 6000; k++) {
+    g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.05)';
+    g.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 10); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const table = new THREE.Mesh(new THREE.CylinderGeometry(17, 17, 0.8, 96),
+  new THREE.MeshStandardMaterial({ map: feltTexture(), roughness: 1 }));
+table.position.y = -0.4; table.receiveShadow = true; scene.add(table);
+const rim = new THREE.Mesh(new THREE.TorusGeometry(17, 0.55, 20, 120),
+  new THREE.MeshStandardMaterial({ color: '#7a4419', roughness: 0.5 }));
+rim.rotation.x = Math.PI / 2; rim.position.y = -0.05; scene.add(rim);
+
+// madera
+function woodTexture(seed) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  const base = ['#e6b477', '#ddaa6b', '#e9bd86', '#d9a266'][seed % 4];
+  g.fillStyle = base; g.fillRect(0, 0, 512, 128);
+  let s = seed * 9301 + 49297;
+  const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  for (let k = 0; k < 46; k++) {
+    const y0 = rnd() * 128, amp = 2 + rnd() * 7, fr = 0.004 + rnd() * 0.012, ph = rnd() * 6;
+    g.strokeStyle = `rgba(${120 + rnd() * 40 | 0},${66 + rnd() * 30 | 0},${24 + rnd() * 20 | 0},${0.12 + rnd() * 0.22})`;
+    g.lineWidth = 0.6 + rnd() * 1.8;
+    g.beginPath();
+    for (let x = 0; x <= 512; x += 8) g.lineTo(x, y0 + Math.sin(x * fr + ph) * amp);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+const woods = [0, 1, 2, 3].map(woodTexture);
+
+const ghostMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.22, depthWrite: false });
+const ghosts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ghostMat); m.visible = false; scene.add(m); return m; });
+const tension = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+  new THREE.LineBasicMaterial({ color: '#7dffb0' }));
+tension.visible = false; scene.add(tension);
+const fingertip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshBasicMaterial({ color: '#7dffb0' }));
+fingertip.visible = false; scene.add(fingertip);
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = w < h ? 56 : 38;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage);
+resize();
+
+// ---------------- estado ----------------
+const G = {
+  mode: null, seat: null, since: 0, code: '', room: null, r: null, unsub: [],
+  g: { gen: 0, turn: 0, over: false, loser: null },
+  act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
+  names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
+  opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
+  spin: 0, hover: -1,
+};
+let sim = null, meshes = [];
+
+const starter = gen => (gen % 2 ? 'B' : 'A');
+const activeSeat = () => (G.g.turn % 2 === 0 ? starter(G.g.gen) : other(starter(G.g.gen)));
+const isAuth = () => G.mode === 'local' || (G.mode === 'online' && G.seat === activeSeat());
+const oppHere = () => G.mode === 'local' || !!G.opp;
+const canAct = () => !!sim && isAuth() && oppHere() && !G.g.over && (G.mode === 'local' || G.seat !== 'S');
+
+function newGame(gen) {
+  meshes.forEach(m => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
+  sim = new Sim(1000 + gen * 7919);
+  meshes = sim.blocks.map((b, i) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.half.x * 2, b.half.y * 2, b.half.z * 2),
+      new THREE.MeshStandardMaterial({ map: woods[i % 4], roughness: 0.62, color: new THREE.Color().setHSL(0.08, 0.25, 0.92 + b.tone * 0.08) }));
+    m.castShadow = m.receiveShadow = true;
+    m.userData.i = i;
+    scene.add(m);
+    return m;
+  });
+  G.act = G.g.over ? 'over' : 'idle';
+  G.held = -1; G.targets = null; G.lastS = null; G.slot = null;
+  syncFromSim(true);
+}
+
+function syncFromSim() {
+  sim.blocks.forEach((b, i) => {
+    if (G.act === 'place' && i === G.held) return;
+    const p = b.rb.translation(), q = b.rb.rotation();
+    meshes[i].position.set(p.x, p.y, p.z);
+    meshes[i].quaternion.set(q.x, q.y, q.z, q.w);
+  });
+}
+const tv = new THREE.Vector3(), tq = new THREE.Quaternion();
+function lerpToTargets(dt, snap) {
+  const a = G.targets; if (!a) return;
+  const k = snap ? 1 : 1 - Math.exp(-dt * 16);
+  meshes.forEach((m, i) => {
+    tv.set(a[i * 7], a[i * 7 + 1], a[i * 7 + 2]);
+    tq.set(a[i * 7 + 3], a[i * 7 + 4], a[i * 7 + 5], a[i * 7 + 6]);
+    m.position.lerp(tv, k); m.quaternion.slerp(tq, k);
+  });
+}
+function encodeMeshes() {   // lo que ve el que juega, incluido el bloque que lleva en la mano
+  const a = new Int16Array(N * 7);
+  const c = v => Math.max(-32767, Math.min(32767, Math.round(v)));
+  meshes.forEach((m, i) => {
+    const p = m.position, q = m.quaternion;
+    a.set([c(p.x * 1000), c(p.y * 1000), c(p.z * 1000), c(q.x * 32767), c(q.y * 32767), c(q.z * 32767), c(q.w * 32767)], i * 7);
+  });
+  const u = new Uint8Array(a.buffer); let s = '';
+  for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+  return btoa(s);
+}
+
+// ---------------- jugadas ----------------
+function lose() {
+  sim.release();
+  G.g = { ...G.g, over: true, loser: activeSeat() };
+  G.act = 'over'; G.pressing = false;
+  controls.enabled = true;
+  publish(true); hud();
+}
+function endTurn() {
+  sim.recordRest();
+  G.lastS = encodeMeshes();   // el estado final viaja con el cambio de turno
+  G.held = -1; G.slot = null; G.act = 'idle';
+  G.g = { ...G.g, turn: G.g.turn + 1 };
+  G.targets = null;
+  publish(true); hud();
+}
+function pickSlot() {
+  G.slots = sim.slots(G.held);
+  if (!G.slots.length) return;
+  let best = G.slots[0];
+  const y = G.slots[0].y, pt = new THREE.Vector3();
+  if (ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), pt)) {
+    let d = Infinity;
+    for (const s of G.slots) { const e = Math.hypot(s.x - pt.x, s.z - pt.z); if (e < d) { d = e; best = s; } }
+  }
+  G.slot = best;
+}
+function drop() {
+  if (!G.slot) return;
+  sim.drop(G.held, G.slot);
+  G.act = 'settle'; G.settleT = 0; G.pressing = false;
+  controls.enabled = true;
+  ghosts.forEach(g => { g.visible = false; });
+  hud();
+}
+
+// ---------------- puntero ----------------
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), dragPlane = new THREE.Plane(), hit = new THREE.Vector3();
+function aim(e) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+function say(t) { G.flash = t; G.flashT = 2.2; hud(); }
+
+stage.addEventListener('pointerdown', e => {
+  if (!canAct() || e.button > 0) return;
+  aim(e);
+  if (G.act === 'idle') {
+    const h = ray.intersectObjects(meshes, false)[0];
+    if (!h) return;
+    const i = h.object.userData.i;
+    if (!sim.canGrab(i)) {
+      say(sim.onTower(i) ? 'Los dos pisos de arriba no se tocan' : 'Ese bloque ya no está en la torre');
+      return;
+    }
+    controls.enabled = false;
+    G.held = i; G.act = 'pull';
+    dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
+    sim.grab(i, h.point);
+    canvas.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+    hud();
+  } else if (G.act === 'place') {
+    G.pressing = true; pickSlot();
+  }
+}, true);
+
+addEventListener('pointermove', e => {
+  if (!sim) return;
+  aim(e);
+  if (G.act === 'pull') {
+    if (ray.ray.intersectPlane(dragPlane, hit)) sim.moveHand(hit);
+  } else if (G.act === 'place') {
+    pickSlot();
+  } else if (G.act === 'idle' && e.pointerType === 'mouse' && canAct()) {
+    const h = ray.intersectObjects(meshes, false)[0];
+    G.hover = h && sim.canGrab(h.object.userData.i) ? h.object.userData.i : -1;
+    canvas.style.cursor = G.hover >= 0 ? 'grab' : '';
+  }
+});
+function up() {
+  if (G.act === 'pull') {
+    sim.release(); G.act = 'idle'; G.held = -1; controls.enabled = true; hud();
+  } else if (G.act === 'place' && G.pressing) {
+    pickSlot(); drop();
+  }
+}
+addEventListener('pointerup', up);
+addEventListener('pointercancel', up);
+addEventListener('keydown', e => { if (e.key === 'Enter' && G.act === 'place') drop(); });
+
+$('left').onclick = () => { G.spin += Math.PI / 4; };
+$('right').onclick = () => { G.spin -= Math.PI / 4; };
+$('again').onclick = () => {
+  G.g = { gen: G.g.gen + 1, turn: 0, over: false, loser: null };
+  newGame(G.g.gen); publish(true); hud();
+};
+const roomLink = () => `${location.origin}${location.pathname}?sala=${G.code}`;
+$('copy').onclick = async () => {
+  const url = roomLink();
+  if (navigator.share && matchMedia('(pointer:coarse)').matches) {
+    try { await navigator.share({ title: 'Derrumbe', text: '¿Una partida de Derrumbe?', url }); return; } catch {}
+  }
+  try { await navigator.clipboard.writeText(url); $('copy').textContent = 'Enlace copiado'; }
+  catch { $('copy').textContent = G.code; }
+  setTimeout(() => { $('copy').textContent = 'Invitar'; }, 1800);
+};
+$('leave').onclick = () => {
+  G.unsub.forEach(f => f()); G.unsub = [];
+  G.r?.leave().catch(() => {});
+  G.r = null; G.mode = null; G.seat = null; G.opp = null;
+  history.replaceState(null, '', location.pathname);
+  showLobby();
+};
+
+// ---------------- en línea (sala en tiempo real) ----------------
+const cleanG = x => {
+  if (!x || typeof x !== 'object') return null;
+  const ok = Number.isInteger(x.gen) && x.gen >= 0 && x.gen < 1e6 && Number.isInteger(x.turn) && x.turn >= 0 && x.turn < 1e5 &&
+    typeof x.over === 'boolean' && (x.loser === null || x.loser === 'A' || x.loser === 'B');
+  return ok ? { gen: x.gen, turn: x.turn, over: x.over, loser: x.loser } : null;
+};
+const newer = (a, b) => a.gen > b.gen || (a.gen === b.gen && (a.turn > b.turn || (a.turn === b.turn && a.over && !b.over)));
+const same = (a, b) => a && a.gen === b.gen && a.turn === b.turn && a.over === b.over;
+const cleanName = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16) : '');
+
+function publish(force) {
+  if (G.mode !== 'online' || !G.r || !sim) return;
+  const now = performance.now();
+  if (!force && now - G.pubAt < 66) return;
+  G.pubAt = now;
+  const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
+    h: ['pull', 'place', 'settle'].includes(G.act) ? G.held : -1 };
+  if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
+  G.r.presence(p).catch(() => {});
+}
+
+function adopt(pg, s) {
+  const genChanged = pg.gen !== G.g.gen;
+  G.g = pg;
+  if (genChanged) newGame(pg.gen);
+  const arr = Sim.decode(s);
+  if (arr) { sim.apply(arr); G.targets = arr; lerpToTargets(0, true); G.lastS = s; }
+  G.act = G.g.over ? 'over' : 'idle'; G.held = -1; G.slot = null; G.pressing = false;
+  controls.enabled = true;
+  ghosts.forEach(g => { g.visible = false; });
+  publish(true);
+}
+
+function resolveSeat(peers) {
+  const me = peers.find(p => p.sameTab);
+  const others = peers.filter(p => !p.sameTab && p.kind === 'viewer');
+  const holders = s => others.filter(p => p.presence?.seat === s);
+  const beats = p => {
+    const t = typeof p.presence?.since === 'number' ? p.presence.since : 0;
+    return t < G.since || (t === G.since && me && p.peer < me.peer);
+  };
+  if ((G.seat === 'A' || G.seat === 'B') && holders(G.seat).some(beats)) G.seat = null;
+  if (!G.seat || G.seat === 'S') {
+    const free = ['A', 'B'].find(s => !holders(s).length);
+    const ns = free || 'S';
+    if (ns !== G.seat) { G.seat = ns; G.since = Date.now(); publish(true); }
+  }
+}
+
+function onRoom(peers) {
+  if (G.mode !== 'online') return;
+  if (G.seatReady) resolveSeat(peers);
+  const players = peers.filter(p => !p.sameTab && p.kind === 'viewer' && (p.presence?.seat === 'A' || p.presence?.seat === 'B'));
+  G.opp = G.seat === 'A' || G.seat === 'B' ? players.find(p => p.presence.seat === other(G.seat)) || null : players[0] || null;
+  G.names = { A: 'Jugador A', B: 'Jugador B' };
+  for (const p of players) G.names[p.presence.seat] = cleanName(p.presence.name) || G.names[p.presence.seat];
+  if (G.seat === 'A' || G.seat === 'B') G.names[G.seat] = G.myName || (G.seat === 'A' ? 'Jugador A' : 'Jugador B');
+
+  for (const p of players) {
+    const pg = cleanG(p.presence.g);
+    if (pg && newer(pg, G.g) && typeof p.presence.s === 'string') adopt(pg, p.presence.s);
+  }
+  if (!isAuth()) {
+    const src = players.find(p => p.presence.seat === activeSeat());
+    const live = src && same(cleanG(src.presence.g), G.g);
+    if (live && typeof src.presence.s === 'string' && src.presence.s !== G.lastS) {
+      const arr = Sim.decode(src.presence.s);
+      if (arr) { G.targets = arr; G.lastS = src.presence.s; }
+    }
+    G.oppHeld = live && Number.isInteger(src.presence.h) && src.presence.h >= 0 && src.presence.h < N ? src.presence.h : -1;
+  }
+  hud();
+}
+
+async function goOnline(raw) {
+  const code = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+  if (!code) { lmsg('Escribe el código de la sala'); return; }
+  if (!G.room) { lmsg('No se pudo cargar la conexión en línea. Recarga la página.'); return; }
+  lmsg('Entrando a la sala…');
+  let r;
+  try { r = await G.room.join(code); }
+  catch { lmsg('No se pudo conectar. Revisa tu internet e intenta otra vez.'); return; }
+  history.replaceState(null, '', `${location.pathname}?sala=${code}`);
+  G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false;
+  G.g = { gen: 0, turn: 0, over: false, loser: null };
+  newGame(0);
+  hideLobby();
+  G.unsub.push(r.onPeers(ch => onRoom(ch.peers), () => { say('Se perdió la conexión con la sala'); }));
+  G.unsub.push(r.onConnection(c => { G.connected = c; hud(); }));
+  setTimeout(() => { if (G.r === r) { G.seatReady = true; onRoom(r.peers()); } }, 1500);
+  hud();
+}
+
+function goLocal(g, s) {
+  G.mode = 'local'; G.seat = null; G.code = '';
+  G.names = { A: 'Jugador 1', B: 'Jugador 2' };
+  G.g = g || { gen: 0, turn: 0, over: false, loser: null };
+  newGame(G.g.gen);
+  const arr = s && Sim.decode(s);
+  if (arr) { sim.apply(arr); syncFromSim(); }
+  hideLobby(); hud();
+}
+
+// ---------------- interfaz ----------------
+const lmsg = t => { $('lmsg').textContent = t; };
+function showLobby() { $('lobby').hidden = false; lmsg(''); hud(); }
+function hideLobby() { $('lobby').hidden = true; }
+
+function statusText() {
+  if (!sim) return ['Cargando la torre…', false];
+  if (G.flashT > 0) return [G.flash, true];
+  const act = activeSeat(), nm = s => G.names[s] || s;
+  if (G.mode === 'online') {
+    if (!G.seatReady || !G.seat) return ['Entrando a la sala…', false];
+    if (G.connected === false) return ['Reconectando…', true];
+    if (G.seat === 'S') return [G.g.over ? `Se cayó la torre en el turno de ${nm(G.g.loser)}` : `Estás mirando · turno de ${nm(act)}`, false];
+    if (!G.opp) return [`Esperando a tu rival · tócale «Invitar» y mándale el enlace (sala ${G.code})`, false];
+    if (G.g.over) return G.g.loser === G.seat ? ['Se te cayó la torre. Ganó ' + nm(other(G.seat)), true] : ['¡Ganaste! A ' + nm(G.g.loser) + ' se le cayó la torre', false];
+    if (!isAuth()) return [`Turno de ${nm(act)}…`, false];
+  } else if (G.g.over) {
+    return [`¡Se cayó! Ganó ${nm(other(G.g.loser))}`, false];
+  }
+  const who = G.mode === 'local' ? nm(act) + ': ' : '';
+  return [{
+    idle: `${who}${G.mode === 'local' ? 'arrastra' : 'Tu turno · arrastra'} un bloque flojo`,
+    pull: 'Sácalo con calma…',
+    place: 'Ahora ponlo arriba · toca un lugar libre',
+    settle: 'Que no se caiga…',
+  }[G.act] || '', false];
+}
+
+function hud() {
+  const [t, warn] = statusText();
+  const m = $('msg'); m.textContent = t; m.classList.toggle('warn', !!warn);
+  $('na').textContent = G.names.A; $('nb').textContent = G.names.B;
+  const act = sim && !G.g.over ? activeSeat() : null;
+  $('pa').classList.toggle('on', act === 'A');
+  $('pb').classList.toggle('on', act === 'B');
+  $('ta').textContent = G.mode === 'online' && G.seat === 'A' ? 'tú' : '';
+  $('tb').textContent = G.mode === 'online' && G.seat === 'B' ? 'tú' : '';
+  $('roomchip').hidden = G.mode !== 'online';
+  $('code').textContent = G.code;
+  $('again').hidden = !(G.g.over && (G.mode === 'local' || G.seat === 'A' || G.seat === 'B'));
+  $('tip').hidden = !(canAct() && G.act !== 'place');
+}
+
+// ---------------- bucle ----------------
+let last = performance.now();
+const tmp = new THREE.Vector3();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (G.flashT > 0) { G.flashT -= dt; if (G.flashT <= 0) hud(); }
+  if (sim && G.mode) {
+    if (isAuth()) {
+      if (G.act !== 'idle' || sim.awake()) sim.step(dt);
+      if (!G.g.over) {
+        if (G.act === 'pull') {
+          if (sim.fallen(G.held)) lose();
+          else if (sim.isOut(G.held)) {
+            sim.lift(G.held); G.act = 'place'; controls.enabled = false;
+            canvas.style.cursor = 'pointer'; pickSlot(); hud();
+          }
+        } else if (G.act === 'settle') {
+          G.settleT += dt;
+          if (sim.fallen()) lose();
+          else if ((G.settleT > 0.9 && sim.calm()) || G.settleT > 5) endTurn();
+        } else if (G.act === 'idle' && sim.awake() && sim.fallen()) lose();
+      }
+      syncFromSim();
+      if (G.act === 'place' && G.slot) {
+        const m = meshes[G.held], s = G.slot, k = 1 - Math.exp(-dt * 14);
+        m.position.lerp(tmp.set(s.x, s.y + 0.75 + Math.sin(now / 260) * 0.05, s.z), k);
+        const q = sim.orient(s.along);
+        m.quaternion.slerp(tq.set(q.x, q.y, q.z, q.w), k);
+        G.slots.forEach((sl, j) => {
+          const gh = ghosts[j], b = sim.blocks[G.held].half;
+          gh.visible = true; gh.position.set(sl.x, sl.y, sl.z);
+          gh.scale.set(b.x * 2, b.y * 2, b.z * 2); gh.quaternion.copy(tq);
+          gh.material.opacity = sl === G.slot ? 0.34 : 0.16;
+        });
+        for (let j = G.slots.length; j < 3; j++) ghosts[j].visible = false;
+      }
+      if (G.mode === 'online' && (G.act !== 'idle' || sim.awake() || G.g.over)) publish(false);
+    } else {
+      lerpToTargets(dt, false);
+    }
+    // línea del dedo
+    const h = sim.held;
+    if (h && h.point && G.act === 'pull') {
+      const f = Math.min(1, h.force || 0);
+      const col = new THREE.Color().setHSL(0.36 * (1 - f), 0.95, 0.6);
+      tension.material.color.copy(col); fingertip.material.color.copy(col);
+      tension.geometry.setFromPoints([new THREE.Vector3(h.point.x, h.point.y, h.point.z), new THREE.Vector3(h.target.x, h.target.y, h.target.z)]);
+      fingertip.position.set(h.target.x, h.target.y, h.target.z);
+      tension.visible = fingertip.visible = true;
+    } else tension.visible = fingertip.visible = false;
+    // resaltar
+    const mark = isAuth() ? (G.act === 'idle' ? G.hover : G.held) : G.oppHeld;
+    meshes.forEach((m, i) => {
+      const on = i === mark;
+      m.material.emissive.set(on ? (isAuth() ? '#ff9a3c' : '#5fc8ff') : '#000');
+      m.material.emissiveIntensity = on ? 0.35 : 0;
+    });
+    // la cámara sigue la altura de la torre
+    let topY = 0; meshes.forEach(m => { if (Math.abs(m.position.x) < 2 && Math.abs(m.position.z) < 2) topY = Math.max(topY, m.position.y); });
+    controls.target.y += (Math.max(3, topY * 0.45) - controls.target.y) * Math.min(1, dt * 2);
+  }
+  if (Math.abs(G.spin) > 0.001) {
+    const step = G.spin * Math.min(1, dt * 6);
+    G.spin -= step;
+    camera.position.sub(controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), step).add(controls.target);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------------- arranque ----------------
+try { $('name').value = localStorage.getItem('derrumbe-name') || ''; } catch {}
+$('name').addEventListener('input', () => {
+  G.myName = cleanName($('name').value);
+  try { localStorage.setItem('derrumbe-name', G.myName); } catch {}
+});
+G.myName = cleanName($('name').value);
+$('create').onclick = () => {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let c = ''; for (let k = 0; k < 4; k++) c += abc[Math.floor(Math.random() * abc.length)];
+  goOnline(c);
+};
+$('lform').addEventListener('submit', e => { e.preventDefault(); goOnline($('join').value); });
+$('local').onclick = () => goLocal();
+
+// ---------------- sala en línea: conexión directa entre los dos navegadores (PeerJS) ----------------
+// Imita lo que el juego necesita de una sala: presencia de cada jugador, lista de participantes y estado de conexión.
+// El primero que entra con un código queda de anfitrión; el segundo se conecta a él.
+const PREFIX = 'derrumbe-s3bxs-';
+function p2pRoom() {
+  return { join: code => joinP2P(PREFIX + code) };
+}
+function joinP2P(id) {
+  return new Promise((resolve, reject) => {
+    let peer = null, conn = null, closed = false, isHost = false, connected = false, retryT = 0, sendT = 0, settled = false;
+    const me = { peer: '', sameTab: true, isMe: true, kind: 'viewer', guest: false, by: null, presence: {}, updatedAt: Date.now() };
+    let opp = null;
+    const peerFns = new Set(), connFns = new Set();
+    const list = () => (opp ? [me, opp] : [me]);
+    const emitPeers = () => { const peers = list(); peerFns.forEach(f => f({ peers, joined: [], left: [], updated: [] })); };
+    const setConnected = c => { if (c !== connected) { connected = c; connFns.forEach(f => f(c)); } };
+    const opts = window.DERRUMBE_PEER || {};
+    const flush = () => { sendT = 0; if (conn && conn.open) { try { conn.send(me.presence); } catch {} } };
+    const done = () => { if (!settled) { settled = true; resolve(api); } };
+    const fail = e => { if (!settled) { settled = true; reject(e); } };
+
+    function attach(c) {
+      conn = c;
+      c.on('open', flush);
+      c.on('data', d => {
+        if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+        opp = { peer: c.peer, sameTab: false, isMe: false, kind: 'viewer', guest: false, by: null, presence: d, updatedAt: Date.now() };
+        emitPeers();
+      });
+      const gone = () => {
+        if (conn !== c) return;
+        conn = null; opp = null; emitPeers();
+        if (!isHost && !closed) retryT = setTimeout(host, 2500);   // si se fue el anfitrión, la sala sigue con quien quede
+      };
+      c.on('close', gone); c.on('error', gone);
+    }
+    function watch(p) {
+      p.on('disconnected', () => { setConnected(false); if (!closed && !p.destroyed) { try { p.reconnect(); } catch {} } });
+    }
+    function host() {
+      if (closed) return;
+      try { peer?.destroy(); } catch {}
+      const p = peer = new Peer(id, opts);
+      watch(p);
+      p.on('open', pid => { isHost = true; me.peer = pid; setConnected(true); done(); emitPeers(); });
+      p.on('connection', c => {
+        if (conn && conn.open) { c.on('open', () => c.close()); return; }   // sala de dos
+        attach(c);
+      });
+      p.on('error', err => {
+        if (err.type === 'unavailable-id') { p.destroy(); guest(); }
+        else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') { setConnected(false); fail(err); }
+      });
+    }
+    function guest() {
+      if (closed) return;
+      const p = peer = new Peer(undefined, opts);
+      watch(p);
+      p.on('open', pid => {
+        isHost = false; me.peer = pid; setConnected(true); done();
+        attach(p.connect(id, { reliable: true, serialization: 'json' }));
+        emitPeers();
+      });
+      p.on('error', err => {
+        if (err.type === 'peer-unavailable') { p.destroy(); retryT = setTimeout(host, 1200); }
+        else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') { setConnected(false); fail(err); }
+      });
+    }
+    const api = {
+      name: id,
+      presence(patch) {
+        for (const [k, v] of Object.entries(patch)) { if (v === null) delete me.presence[k]; else me.presence[k] = v; }
+        me.updatedAt = Date.now();
+        if (!sendT) sendT = setTimeout(flush, 33);
+        return Promise.resolve();
+      },
+      peers: list,
+      onPeers(fn) { peerFns.add(fn); setTimeout(() => fn({ peers: list(), joined: list(), left: [], updated: [] }), 0); return () => peerFns.delete(fn); },
+      onConnection(fn) { connFns.add(fn); setTimeout(() => fn(connected), 0); return () => connFns.delete(fn); },
+      connected: () => connected,
+      leave() {
+        closed = true; clearTimeout(retryT); clearTimeout(sendT);
+        try { conn?.close(); } catch {}
+        try { peer?.destroy(); } catch {}
+        return Promise.resolve();
+      },
+    };
+    if (typeof Peer !== 'function') { fail(new Error('peerjs')); return; }
+    host();
+    setTimeout(() => fail(new Error('timeout')), 15000);
+  });
+}
+
+async function start() {
+  try { await ready; }
+  catch { lmsg('No se pudo cargar el motor de física. Recarga la página.'); return; }
+  $('local').disabled = false;
+  newGame(0); G.act = 'idle';
+  if (typeof Peer === 'function') {
+    G.room = p2pRoom();
+    $('create').disabled = false; $('joinb').disabled = false;
+    lmsg('');
+  } else lmsg('No cargó la conexión en línea; puedes jugar en este dispositivo.');
+  const sala = new URLSearchParams(location.search).get('sala');
+  if (sala && G.room) { $('join').value = sala; goOnline(sala); }
+}
+start();
+hud();
+</script>
+</body>
+</html>

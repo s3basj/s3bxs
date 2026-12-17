@@ -1,6 +1,24 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Derrumbe (juego de torre de bloques): vive en public/tower como página estática
+  async rewrites() {
+    return {
+      beforeFiles: [
+        // tower.s3bxs.com abre el juego en la raíz
+        {
+          source: '/',
+          has: [{ type: 'host', value: 'tower.s3bxs.com' }],
+          destination: '/tower/index.html'
+        }
+      ],
+      afterFiles: [
+        // s3bxs.com/tower
+        { source: '/tower', destination: '/tower/index.html' }
+      ],
+      fallback: []
+    }
+  },
   async headers() {
     return [
       {
