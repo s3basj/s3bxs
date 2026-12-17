@@ -1,0 +1,262 @@
+// Física de la torre (Rapier): bloques, sacar con el dedo, colocar arriba, caída y estado compacto.
+import RAPIER from '@dimforge/rapier3d-compat';
+
+export const H = 0.6, W = 1, L = 3, LEVELS = 18, N = 54, GRAV = -30;
+const FOOT = 1.5;            // media anchura de la huella de la torre
+const DROP = 0.5 * H;        // cuánto debe bajar un bloque para contar como caído
+const DT = 1 / 120;
+const PULL = { k: 420, c: 26, max: 80 };   // "dedo": resorte con fuerza limitada
+
+export const ready = RAPIER.init();
+
+function rng(seed) {         // mulberry32: la misma torre en todos los dispositivos
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const S2 = Math.SQRT1_2;
+const QX = { x: 0, y: 0, z: 0, w: 1 };          // eje largo en x
+const QZ = { x: 0, y: S2, z: 0, w: S2 };        // eje largo en z
+
+export function rotate(q, v) {   // q * v * q⁻¹
+  const { x, y, z, w } = q;
+  const ix = w * v.x + y * v.z - z * v.y, iy = w * v.y + z * v.x - x * v.z;
+  const iz = w * v.z + x * v.y - y * v.x, iw = -x * v.x - y * v.y - z * v.z;
+  return {
+    x: ix * w + iw * -x + iy * -z - iz * -y,
+    y: iy * w + iw * -y + iz * -x - ix * -z,
+    z: iz * w + iw * -z + ix * -y - iy * -x,
+  };
+}
+const conj = q => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+
+export class Sim {
+  constructor(seed) {
+    const w = this.world = new RAPIER.World({ x: 0, y: GRAV, z: 0 });
+    w.timestep = DT;
+    w.numSolverIterations = 8;
+    w.numAdditionalFrictionIterations = 4;
+    w.integrationParameters.contact_natural_frequency = 60;
+    w.createCollider(RAPIER.ColliderDesc.cuboid(30, 0.5, 30).setTranslation(0, -0.5, 0).setFriction(0.6));
+
+    const r = rng(seed);
+    this.blocks = [];
+    let base = 0;
+    for (let lv = 0; lv < LEVELS; lv++) {
+      let top = 0;
+      // como en una torre de verdad: en algunos pisos hay bloques un poco más bajos, que quedan flojos
+      const pat = r(), side = r() < 0.5 ? 0 : 2;
+      const short = j => lv < LEVELS - 1 && pat < 0.6 && j === 1;
+      for (let j = 0; j < 3; j++) {
+        const hy = (H - (short(j) ? 0.045 : 0) + (r() - 0.5) * 0.004) / 2;
+        const hx = (L - 0.04 - r() * 0.03) / 2;
+        const hz = (W - 0.03 - r() * 0.015) / 2;
+        const off = (j - 1) * W, even = lv % 2 === 0;
+        const rb = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(even ? 0 : off, base + hy, even ? off : 0)
+          .setRotation(even ? QX : QZ)
+          .setLinearDamping(0.05).setAngularDamping(0.1));
+        w.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+          .setDensity(1 / (8 * hx * hy * hz)).setFriction(0.45).setRestitution(0), rb);
+        this.blocks.push({ rb, half: { x: hx, y: hy, z: hz }, tone: r(), rest: base + hy });
+        top = Math.max(top, 2 * hy);
+      }
+      base += top + 0.002;
+    }
+    this.held = null;    // { i, local, target }
+    this.acc = 0;
+    for (let k = 0; k < 120; k++) w.step();   // asentar la torre
+    this.calmDown();
+  }
+
+  pos(i) { return this.blocks[i].rb.translation(); }
+  rot(i) { return this.blocks[i].rb.rotation(); }
+
+  step(dt) {
+    this.acc = Math.min(this.acc + dt, 0.1);
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      const h = this.held;
+      if (h && h.target) {
+        const rb = this.blocks[h.i].rb, p0 = rb.translation(), q = rb.rotation();
+        const d = rotate(q, h.local), p = { x: p0.x + d.x, y: p0.y + d.y, z: p0.z + d.z };
+        const v = rb.linvel(), a = rb.angvel();
+        const vp = { x: v.x + a.y * d.z - a.z * d.y, y: v.y + a.z * d.x - a.x * d.z, z: v.z + a.x * d.y - a.y * d.x };
+        let f = {
+          x: PULL.k * (h.target.x - p.x) - PULL.c * vp.x,
+          y: PULL.k * (h.target.y - p.y) - PULL.c * vp.y,
+          z: PULL.k * (h.target.z - p.z) - PULL.c * vp.z,
+        };
+        const m = Math.hypot(f.x, f.y, f.z);
+        h.force = m / PULL.max; h.point = p;   // tensión para dibujar la línea del dedo
+        if (m > PULL.max) f = { x: f.x * PULL.max / m, y: f.y * PULL.max / m, z: f.z * PULL.max / m };
+        rb.resetForces(true); rb.resetTorques(true);
+        rb.addForceAtPoint(f, p, true);
+      }
+      this.world.step();
+    }
+  }
+
+  // ---- estado compacto (Int16 → base64, ~1 KB) ----
+  encode() {
+    const a = new Int16Array(N * 7);
+    const c = v => Math.max(-32767, Math.min(32767, Math.round(v)));
+    this.blocks.forEach(({ rb }, i) => {
+      const p = rb.translation(), q = rb.rotation();
+      a.set([c(p.x * 1000), c(p.y * 1000), c(p.z * 1000),
+        c(q.x * 32767), c(q.y * 32767), c(q.z * 32767), c(q.w * 32767)], i * 7);
+    });
+    const u = new Uint8Array(a.buffer);
+    let s = '';
+    for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+    return btoa(s);
+  }
+  static decode(str) {
+    if (typeof str !== 'string' || str.length > 1200) return null;
+    let bin;
+    try { bin = atob(str); } catch { return null; }
+    if (bin.length !== N * 14) return null;
+    const u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const a = new Int16Array(u.buffer), out = new Float32Array(N * 7);
+    for (let i = 0; i < N; i++) {
+      for (let k = 0; k < 3; k++) out[i * 7 + k] = a[i * 7 + k] / 1000;
+      const x = a[i * 7 + 3], y = a[i * 7 + 4], z = a[i * 7 + 5], w = a[i * 7 + 6];
+      const m = Math.hypot(x, y, z, w) || 1;
+      out[i * 7 + 3] = x / m; out[i * 7 + 4] = y / m; out[i * 7 + 5] = z / m; out[i * 7 + 6] = w / m;
+    }
+    return out;
+  }
+  apply(arr) {   // poner la torre en el estado recibido, quieta
+    this.release();
+    this.blocks.forEach(({ rb }, i) => {
+      rb.setEnabled(true);
+      rb.setTranslation({ x: arr[i * 7], y: arr[i * 7 + 1], z: arr[i * 7 + 2] }, false);
+      rb.setRotation({ x: arr[i * 7 + 3], y: arr[i * 7 + 4], z: arr[i * 7 + 5], w: arr[i * 7 + 6] }, false);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, false); rb.setAngvel({ x: 0, y: 0, z: 0 }, false);
+      rb.resetForces(false); rb.resetTorques(false);
+      rb.sleep();
+    });
+    this.recordRest();
+  }
+
+  // ---- pisos y reglas ----
+  onTower(i) { const p = this.pos(i); return Math.abs(p.x) < FOOT + 0.25 && Math.abs(p.z) < FOOT + 0.25; }
+  levelOf(i) { return Math.round((this.pos(i).y - H / 2) / (H + 0.003)); }
+  top(skip = -1) {
+    let max = -1, count = 0;
+    this.blocks.forEach((_, i) => {
+      if (i === skip || !this.onTower(i)) return;
+      const l = this.levelOf(i);
+      if (l > max) { max = l; count = 1; } else if (l === max) count++;
+    });
+    return { max, count };
+  }
+  canGrab(i) {
+    if (!this.onTower(i)) return false;
+    const { max, count } = this.top();
+    return this.levelOf(i) < max - (count < 3 ? 1 : 0);
+  }
+
+  // ---- sacar ----
+  wakeAll() { this.blocks.forEach(({ rb }) => rb.wakeUp()); }
+  grab(i, point) {
+    this.release();
+    this.wakeAll();
+    const rb = this.blocks[i].rb, p = rb.translation();
+    const local = rotate(conj(rb.rotation()), { x: point.x - p.x, y: point.y - p.y, z: point.z - p.z });
+    this.held = { i, local, target: { ...point } };
+    rb.setAngularDamping(3);
+  }
+  moveHand(p) {
+    if (!this.held) return;
+    const r = Math.hypot(p.x, p.z), k = r > 9 ? 9 / r : 1;
+    this.held.target = { x: p.x * k, y: Math.max(0.3, p.y), z: p.z * k };
+  }
+  release() {
+    if (!this.held) return;
+    const rb = this.blocks[this.held.i].rb;
+    rb.resetForces(true); rb.resetTorques(true); rb.setAngularDamping(0.1);
+    this.held = null;
+  }
+  isOut(i) {   // la caja del bloque ya no toca la huella de la torre
+    const { rb, half } = this.blocks[i];
+    const q = rb.rotation();
+    let ex = 0, ez = 0;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const v = rotate(q, { x: sx * half.x, y: 0, z: sz * half.z });
+      ex = Math.max(ex, Math.abs(v.x)); ez = Math.max(ez, Math.abs(v.z));
+    }
+    const p = rb.translation();
+    return Math.abs(p.x) - ex > FOOT + 0.03 || Math.abs(p.z) - ez > FOOT + 0.03;
+  }
+
+  // ---- colocar arriba ----
+  slots(i) {
+    const { max, count } = this.top(i);
+    const lv = count < 3 ? max : max + 1;
+    let surf = 0, cx = 0, cz = 0, n = 0;
+    this.blocks.forEach(({ rb, half }, k) => {
+      if (k !== i && this.onTower(k) && this.levelOf(k) === lv - 1) {
+        const p = rb.translation();
+        surf = Math.max(surf, p.y + half.y); cx += p.x; cz += p.z; n++;
+      }
+    });
+    if (n) { cx /= n; cz /= n; }      // el piso de abajo puede haberse corrido un poco
+    const y = surf + this.blocks[i].half.y + 0.01;
+    const along = lv % 2 === 0 ? 'x' : 'z';
+    const out = [];
+    for (let j = 0; j < 3; j++) {
+      const off = (j - 1) * W;
+      const busy = this.blocks.some(({ rb }, k) => {
+        if (k === i || !this.onTower(k) || this.levelOf(k) !== lv) return false;
+        const p = rb.translation();
+        return Math.abs((along === 'x' ? p.z - cz : p.x - cx) - off) < 0.5;
+      });
+      if (!busy) out.push(along === 'x' ? { x: cx, y, z: cz + off, along, lv } : { x: cx + off, y, z: cz, along, lv });
+    }
+    return out;
+  }
+  lift(i) {   // el bloque sale de la simulación mientras el jugador lo lleva arriba
+    this.release();
+    const rb = this.blocks[i].rb;
+    rb.setLinvel({ x: 0, y: 0, z: 0 }, false); rb.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    rb.setEnabled(false);
+  }
+  drop(i, slot) {
+    const rb = this.blocks[i].rb;
+    rb.setTranslation({ x: slot.x, y: slot.y, z: slot.z }, false);
+    rb.setRotation(slot.along === 'x' ? QX : QZ, false);
+    rb.setLinvel({ x: 0, y: 0, z: 0 }, false); rb.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    rb.setEnabled(true);
+    this.wakeAll();
+    this.blocks[i].rest = slot.y - 0.01;
+  }
+  orient(along) { return along === 'x' ? QX : QZ; }
+
+  // ---- caída ----
+  recordRest() { this.blocks.forEach(o => { o.rest = o.rb.translation().y; }); }
+  calmDown() {
+    this.blocks.forEach(({ rb }) => {
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, false); rb.setAngvel({ x: 0, y: 0, z: 0 }, false); rb.sleep();
+    });
+    this.recordRest();
+  }
+  fallen(skip = -1) {
+    return this.blocks.some(({ rb, rest }, i) => i !== skip && rb.isEnabled() && rest - rb.translation().y > DROP);
+  }
+  calm() {
+    return this.blocks.every(({ rb }) => {
+      if (rb.isSleeping() || !rb.isEnabled()) return true;
+      const v = rb.linvel(), a = rb.angvel();
+      return Math.hypot(v.x, v.y, v.z) < 0.04 && Math.hypot(a.x, a.y, a.z) < 0.06;
+    });
+  }
+  awake() { return this.blocks.some(({ rb }) => rb.isEnabled() && !rb.isSleeping()); }
+}
