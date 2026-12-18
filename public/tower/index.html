@@ -85,6 +85,10 @@ header>*{pointer-events:auto}
 .float{position:absolute;display:flex;flex-direction:column;align-items:center;animation:rise 2.4s ease-out forwards}
 .float .em{font-size:54px;line-height:1;filter:drop-shadow(0 3px 6px rgba(0,0,0,.35))}
 .float img.em{width:60px;height:60px}
+#laser{margin-top:6px;position:relative}
+#laser::before{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;border-radius:50%;background:#ff2d2d;box-shadow:0 0 0 3px rgba(255,45,45,.25),0 0 14px 4px rgba(255,45,45,.6)}
+#laser[aria-pressed="true"]{background:rgba(255,45,45,.28);outline:2px solid #ff5a5a}
+#laser[hidden]{display:none}
 #reacts button img{width:32px;height:32px;display:block;margin:auto;pointer-events:none}
 .float small{margin-top:2px;background:var(--panel);border-radius:10px;padding:2px 8px;font-size:13px;font-weight:600;white-space:nowrap}
 @keyframes rise{0%{transform:translateY(0) scale(.5);opacity:0}12%{transform:translateY(-20px) scale(1.15);opacity:1}70%{opacity:1}100%{transform:translateY(-260px) scale(1);opacity:0}}
@@ -284,6 +288,41 @@ function paintCursor(sp, name) {
   tex.needsUpdate = true;
 }
 const cursorMarks = { A: cursorSprite('A'), B: cursorSprite('B') };
+const laserTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const x = cv.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, 'rgba(255,70,60,1)'); g.addColorStop(0.45, 'rgba(255,20,20,.45)'); g.addColorStop(1, 'rgba(255,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const LASER_LIFE = 0.55;   // segundos que dura cada punto de la estela
+const laserPool = Array.from({ length: 140 }, () => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserTex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending }));
+  sp.renderOrder = 11; sp.visible = false; sp.userData.life = 0; scene.add(sp); return sp;
+});
+let laserNext = 0;
+const laserLast = {};
+function laserTrail(key, pos, dt) {   // deja puntos entre la posición anterior y la actual para que la estela sea continua
+  const prev = laserLast[key];
+  laserLast[key] = pos.clone();
+  const steps = prev ? Math.min(6, Math.max(1, Math.ceil(prev.distanceTo(pos) / 0.12))) : 1;
+  for (let k = 1; k <= steps; k++) {
+    const sp = laserPool[laserNext]; laserNext = (laserNext + 1) % laserPool.length;
+    if (prev) sp.position.lerpVectors(prev, pos, k / steps); else sp.position.copy(pos);
+    sp.userData.life = LASER_LIFE * (0.75 + 0.25 * k / steps); sp.visible = true;
+  }
+}
+function laserFade(dt) {
+  for (const sp of laserPool) {
+    if (!sp.visible) continue;
+    sp.userData.life -= dt;
+    if (sp.userData.life <= 0) { sp.visible = false; continue; }
+    const f = sp.userData.life / LASER_LIFE;
+    sp.material.opacity = f; sp.scale.setScalar(0.022 + 0.03 * f);
+  }
+}
+const laserHead = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserTex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending }));
+laserHead.scale.setScalar(0.075); laserHead.renderOrder = 12; laserHead.visible = false; scene.add(laserHead);
 const ghosts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ghostMat); m.visible = false; scene.add(m); return m; });
 const tension = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({ color: '#7dffb0' }));
@@ -308,7 +347,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, laser: false, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -498,6 +537,11 @@ function trackCursor(e) {   // a dónde apuntas, en la torre o en la mesa (igual
     const h = curRay.intersectObjects(meshes, false)[0];
     if (h) pt = h.point;
     else if (curRay.ray.intersectPlane(tablePlane, curHit) && Math.hypot(curHit.x, curHit.z) < 14) pt = curHit;
+    else if (G.laser) {
+      const n = camera.getWorldDirection(new THREE.Vector3()); n.y = 0; n.normalize();
+      const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(0, controls.target.y, 0));
+      if (curRay.ray.intersectPlane(pl, curHit) && Math.hypot(curHit.x, curHit.z) < 25 && curHit.y < 35) pt = curHit;
+    }
   }
   const c = pt ? [+pt.x.toFixed(2), +pt.y.toFixed(2), +pt.z.toFixed(2)] : null;
   if (JSON.stringify(c) === JSON.stringify(G.cur)) return;
@@ -620,10 +664,10 @@ for (const seat of ['A', 'B']) {
 }
 
 // ---------------- reacciones ----------------
-const REACTS = ['😂', '😮', '😱', '👏', '😅', '🔥'];
-const REACT_NAMES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'por poco', '🔥': 'fuego' };
+const REACTS = ['😂', '😮', '😱', '😡', '👏', '😅', '🔥'];
+const REACT_NAMES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'por poco', '🔥': 'fuego', '😡': 'enojo' };
 // En iPhone, iPad y Mac se usan los emojis del sistema (los de Apple). En los demás, Fluent 3D de Microsoft (MIT), del mismo estilo.
-const REACT_FILES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'porpoco', '🔥': 'fuego' };
+const REACT_FILES = { '😡': 'enojo', '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'porpoco', '🔥': 'fuego' };
 const APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
 function emojiEl(e) {
   if (APPLE) { const sp = document.createElement('span'); sp.textContent = e; return sp; }
@@ -656,6 +700,13 @@ for (const e of REACTS) {
     G.rx = { e, n: G.rx.n + 1 };
     publish(true);
   };
+  $('reacts').append(b);
+}
+{ // puntero láser: tu cursor se ve como un punto rojo con estela en la pantalla del rival
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'laser'; b.title = 'Puntero láser'; b.setAttribute('aria-label', 'Puntero láser');
+  b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => { G.laser = !G.laser; b.setAttribute('aria-pressed', String(G.laser)); say(G.laser ? 'Láser encendido: mueve el cursor para distraer' : 'Láser apagado'); publish(true); };
   $('reacts').append(b);
 }
 
@@ -703,7 +754,7 @@ function publish(force) {
   }
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur };
+    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur, lz: G.laser };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -746,7 +797,7 @@ function onRoom(peers) {
     const c = p.presence.c, seat = p.presence.seat;
     const ok = Array.isArray(c) && c.length === 3 && c.every(v => typeof v === 'number' && isFinite(v)) &&
       Math.abs(c[0]) < 30 && Math.abs(c[2]) < 30 && c[1] > -2 && c[1] < 40;
-    G.curs[seat] = ok ? { p: c, at: performance.now(), name: cleanName(p.presence.name) || G.names[seat] } : null;
+    G.curs[seat] = ok ? { p: c, at: performance.now(), name: cleanName(p.presence.name) || G.names[seat], lz: p.presence.lz === true } : null;
   }
   // reacciones de los demás (también de quien está mirando)
   for (const p of peers) {
@@ -875,6 +926,7 @@ function hud() {
   $('tip').hidden = !(canAct() && (G.act === 'idle' || G.act === 'pull' || G.act === 'paused'));
   $('carry').hidden = !(canAct() && G.act === 'carry');
   $('reacts').hidden = !G.mode;
+  $('laser').hidden = G.mode !== 'online' || !(G.seat === 'A' || G.seat === 'B');
   const sc = scoreOf(G.g), any = !!G.mode && sim;
   for (const seat of ['A', 'B']) {
     const el = $(seat === 'A' ? 'sa' : 'sb');
@@ -953,16 +1005,31 @@ function frame(now) {
       fingertip.position.set(h.target.x, h.target.y, h.target.z);
       tension.visible = fingertip.visible = true;
     } else tension.visible = fingertip.visible = false;
-    // cursor del rival
+    // cursor del rival (con láser: punto rojo con estela)
+    laserFade(dt);
+    let headOn = false;
     for (const seat of ['A', 'B']) {
       const sp = cursorMarks[seat], c = G.curs[seat];
       const show = G.mode === 'online' && seat !== G.seat && c && performance.now() - c.at < 6000;
-      if (!show) { sp.visible = false; continue; }
+      if (!show) { sp.visible = false; delete laserLast[seat]; continue; }
       paintCursor(sp, c.name);
       tmp.set(c.p[0], c.p[1], c.p[2]);
-      if (!sp.visible) sp.position.copy(tmp); else sp.position.lerp(tmp, 1 - Math.exp(-dt * 14));
-      sp.visible = true;
+      const wasOn = sp.visible || (c.lz && laserLast[seat]);
+      if (!wasOn) sp.position.copy(tmp); else sp.position.lerp(tmp, 1 - Math.exp(-dt * 18));
+      if (c.lz) {   // el punto con nombre se oculta; su posición guía la cabeza y la estela del láser
+        sp.visible = false;
+        laserTrail(seat, sp.position, dt);
+        laserHead.position.copy(sp.position); headOn = true;
+      } else { delete laserLast[seat]; sp.visible = true; }
     }
+    // tu propio láser también se ve en tu pantalla, para que sepas por dónde va
+    if (G.mode === 'online' && G.laser && G.cur) {
+      tmp.set(G.cur[0], G.cur[1], G.cur[2]);
+      const me = laserLast.me ? laserLast.me.clone().lerp(tmp, 1 - Math.exp(-dt * 30)) : tmp.clone();
+      laserTrail('me', me, dt);
+      if (!headOn) { laserHead.position.copy(me); headOn = true; }
+    } else delete laserLast.me;
+    laserHead.visible = headOn;
     // dónde caería el bloque que llevas (modo normal)
     if (isAuth() && G.act === 'carry' && G.held >= 0) {
       const m = meshes[G.held];
