@@ -89,6 +89,15 @@ header>*{pointer-events:auto}
 #laser::before{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;border-radius:50%;background:#ff2d2d;box-shadow:0 0 0 3px rgba(255,45,45,.25),0 0 14px 4px rgba(255,45,45,.6)}
 #laser[aria-pressed="true"]{background:rgba(255,45,45,.28);outline:2px solid #ff5a5a}
 #laser[hidden]{display:none}
+#laser::before{background:var(--lz,#ff2d2d);box-shadow:0 0 0 3px color-mix(in srgb,var(--lz,#ff2d2d) 25%,transparent),0 0 14px 4px color-mix(in srgb,var(--lz,#ff2d2d) 60%,transparent)}
+#laser[aria-pressed="true"]{background:color-mix(in srgb,var(--lz,#ff2d2d) 28%,transparent);outline-color:var(--lz,#ff5a5a)}
+#lzopts{position:fixed;right:calc(max(10px,env(safe-area-inset-right)) + 58px);display:flex;flex-direction:column;gap:8px;padding:8px;border-radius:18px;background:var(--panel);backdrop-filter:blur(8px);z-index:6}
+#lzopts[hidden]{display:none}
+#lzopts .r{display:flex;gap:6px;justify-content:center}
+#lzopts button{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;background:rgba(255,255,255,.08);display:grid;place-items:center}
+#lzopts button[aria-pressed="true"]{outline:2px solid var(--ink);background:rgba(255,255,255,.2)}
+#lzopts .c i{width:16px;height:16px;border-radius:50%;background:var(--c);box-shadow:0 0 10px 2px var(--c)}
+#lzopts .s i{border-radius:50%;background:var(--lz,#ff2d2d);box-shadow:0 0 8px 1px var(--lz,#ff2d2d)}
 #reacts button img{width:32px;height:32px;display:block;margin:auto;pointer-events:none}
 .float small{margin-top:2px;background:var(--panel);border-radius:10px;padding:2px 8px;font-size:13px;font-weight:600;white-space:nowrap}
 @keyframes rise{0%{transform:translateY(0) scale(.5);opacity:0}12%{transform:translateY(-20px) scale(1.15);opacity:1}70%{opacity:1}100%{transform:translateY(-260px) scale(1);opacity:0}}
@@ -288,13 +297,19 @@ function paintCursor(sp, name) {
   tex.needsUpdate = true;
 }
 const cursorMarks = { A: cursorSprite('A'), B: cursorSprite('B') };
-const laserTex = (() => {
+// colores neón y tamaños del láser
+const LASER_COLORS = { r: { name: 'rojo', css: '#ff2d2d', rgb: [255, 45, 45] }, c: { name: 'cian', css: '#00f0ff', rgb: [0, 240, 255] }, y: { name: 'amarillo', css: '#ffe600', rgb: [255, 230, 0] } };
+const LASER_SIZES = { 1: { name: 'chico', k: 0.35 }, 2: { name: 'mediano', k: 0.55 }, 3: { name: 'grande', k: 0.8 } };
+const cleanLaser = v => (v && typeof v === 'object' && LASER_COLORS[v.c] && LASER_SIZES[v.s] ? { c: v.c, s: v.s } : null);
+const laserTexs = {};
+for (const [key, { rgb: [r, g2, b2] }] of Object.entries(LASER_COLORS)) {
   const cv = document.createElement('canvas'); cv.width = cv.height = 64;
   const x = cv.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, 'rgba(255,70,60,1)'); g.addColorStop(0.45, 'rgba(255,20,20,.45)'); g.addColorStop(1, 'rgba(255,0,0,0)');
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, `rgba(${r},${g2},${b2},1)`); g.addColorStop(0.45, `rgba(${r},${g2},${b2},.45)`); g.addColorStop(1, `rgba(${r},${g2},${b2},0)`);
   x.fillStyle = g; x.fillRect(0, 0, 64, 64);
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
-})();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; laserTexs[key] = t;
+}
+const laserTex = laserTexs.r;
 const LASER_LIFE = 0.55;   // segundos que dura cada punto de la estela
 const laserPool = Array.from({ length: 140 }, () => {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserTex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending }));
@@ -302,14 +317,16 @@ const laserPool = Array.from({ length: 140 }, () => {
 });
 let laserNext = 0;
 const laserLast = {};
-function laserTrail(key, pos, dt) {   // deja puntos entre la posición anterior y la actual para que la estela sea continua
+function laserTrail(key, pos, dt, opt) {   // deja puntos entre la posición anterior y la actual para que la estela sea continua
   const prev = laserLast[key];
   laserLast[key] = pos.clone();
-  const steps = prev ? Math.min(6, Math.max(1, Math.ceil(prev.distanceTo(pos) / 0.12))) : 1;
+  const sz = LASER_SIZES[opt.s].k, tex = laserTexs[opt.c];
+  const steps = prev ? Math.min(6, Math.max(1, Math.ceil(prev.distanceTo(pos) / (0.12 * sz + 0.04)))) : 1;
   for (let k = 1; k <= steps; k++) {
     const sp = laserPool[laserNext]; laserNext = (laserNext + 1) % laserPool.length;
     if (prev) sp.position.lerpVectors(prev, pos, k / steps); else sp.position.copy(pos);
-    sp.userData.life = LASER_LIFE * (0.75 + 0.25 * k / steps); sp.visible = true;
+    if (sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
+    sp.userData.life = LASER_LIFE * (0.75 + 0.25 * k / steps); sp.userData.sz = sz; sp.visible = true;
   }
 }
 function laserFade(dt) {
@@ -318,11 +335,21 @@ function laserFade(dt) {
     sp.userData.life -= dt;
     if (sp.userData.life <= 0) { sp.visible = false; continue; }
     const f = sp.userData.life / LASER_LIFE;
-    sp.material.opacity = f; sp.scale.setScalar(0.022 + 0.03 * f);
+    sp.material.opacity = f; sp.scale.setScalar((0.022 + 0.03 * f) * (sp.userData.sz || 1));
   }
 }
-const laserHead = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserTex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending }));
-laserHead.scale.setScalar(0.075); laserHead.renderOrder = 12; laserHead.visible = false; scene.add(laserHead);
+const laserHeads = {};
+function laserHead(key, pos, opt) {   // el punto brillante de cada láser (tuyo y del rival)
+  let h = laserHeads[key];
+  if (!h) {
+    h = laserHeads[key] = new THREE.Sprite(new THREE.SpriteMaterial({ map: laserTex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending }));
+    h.renderOrder = 12; scene.add(h);
+  }
+  const tex = laserTexs[opt.c];
+  if (h.material.map !== tex) { h.material.map = tex; h.material.needsUpdate = true; }
+  h.scale.setScalar(0.075 * LASER_SIZES[opt.s].k);
+  h.position.copy(pos); h.visible = true; h.userData.on = true;
+}
 const ghosts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ghostMat); m.visible = false; scene.add(m); return m; });
 const tension = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({ color: '#7dffb0' }));
@@ -347,7 +374,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, laser: false, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, laser: false, lzColor: 'r', lzSize: 2, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -431,7 +458,7 @@ function startCarry() {   // modo normal: el bloque salió y sigue en tu mano, c
   hud();
 }
 function setHandY(y) {
-  const t = sim.held && sim.held.target; if (!t) return;
+  const t = sim.held && (sim.held.goal || sim.held.target); if (!t) return;
   sim.moveHand({ x: t.x, y, z: t.z });
   dragPlane.set(new THREE.Vector3(0, 1, 0), -sim.held.target.y);
 }
@@ -475,6 +502,7 @@ function movedBy(i, from) {
 }
 function startPull(i, h, e) {
   G.ptr = e.pointerId;
+  G.dragOff = { on: true, sx: e.clientX, sy: e.clientY };
   G.held = i; G.act = 'pull';
   dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
   sim.grab(i, h.point);
@@ -491,6 +519,22 @@ function aim(e) {
 }
 function say(t) { G.flash = t; G.flashT = 2.2; hud(); }
 
+// mover la mano en el plano de la mesa según cuánto se movió el puntero en pantalla, relativo a la cámara:
+// la misma sensibilidad desde cualquier ángulo (antes, con la cámara baja, unos píxeles lanzaban la mano lejísimos)
+function handDrag(e) {
+  const d = G.dragOff || (G.dragOff = { on: true });
+  if (d.sx === undefined) { d.sx = e.clientX; d.sy = e.clientY; return; }
+  const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+  d.sx = e.clientX; d.sy = e.clientY;
+  const g = sim.held.goal || sim.held.target;
+  const dist = camera.position.distanceTo(tmp.set(g.x, g.y, g.z));
+  const k = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / canvas.getBoundingClientRect().height;
+  const fwd = camera.getWorldDirection(new THREE.Vector3());
+  const down = Math.max(0.45, -fwd.y);   // mirando en diagonal, la profundidad se ve achicada: se compensa, con tope
+  fwd.y = 0; fwd.normalize();
+  const right = new THREE.Vector3(-fwd.z, 0, fwd.x), kf = k / down;
+  sim.moveHand({ x: g.x + right.x * dx * k - fwd.x * dy * kf, y: g.y, z: g.z + right.z * dx * k - fwd.z * dy * kf });
+}
 const touches = new Set();   // dedos en la pantalla: con dos, la cámara manda y el bloque se queda quieto
 stage.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touches.add(e.pointerId); }, true);
 for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => touches.delete(e.pointerId), true);
@@ -552,25 +596,16 @@ stage.addEventListener('pointerleave', () => { if (G.cur) { G.cur = null; publis
 addEventListener('pointermove', e => {
   if (!sim) return;
   if ((G.act === 'pull' || G.act === 'carry' || G.act === 'place') && (!mine(e) || touches.size > 1)) {
-    if (G.act === 'carry' && G.dragOff) { G.dragOff.sx = undefined; }   // al volver a un dedo, sin saltos
+    if ((G.act === 'carry' || G.act === 'pull') && G.dragOff) { G.dragOff.sx = undefined; }   // al volver a un dedo, sin saltos
     return;
   }
   aim(e);
-  if (G.act === 'pull') {
-    if (ray.ray.intersectPlane(dragPlane, hit)) sim.moveHand(hit);
+  if (G.act === 'pull' && sim.held) {
+    handDrag(e);
   } else if (G.act === 'place') {
     pickSlot();
   } else if (G.act === 'carry' && G.dragOff && G.dragOff.on !== false && sim.held) {
-    const t = sim.held.target, d = G.dragOff;
-    if (d.sx === undefined) { d.sx = e.clientX; d.sy = e.clientY; }
-    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
-    d.sx = e.clientX; d.sy = e.clientY;
-    // cuánto mundo es un píxel a la distancia del bloque
-    const dist = camera.position.distanceTo(tmp.set(t.x, t.y, t.z));
-    const k = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / canvas.getBoundingClientRect().height;
-    const fwd = camera.getWorldDirection(new THREE.Vector3()); fwd.y = 0; fwd.normalize();
-    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-    sim.moveHand({ x: t.x + (right.x * dx - fwd.x * dy) * k, y: t.y, z: t.z + (right.z * dx - fwd.z * dy) * k });
+    handDrag(e);
   } else if (G.act === 'idle' && e.pointerType === 'mouse' && canAct()) {
     const h = ray.intersectObjects(meshes, false)[0];
     G.hover = h && sim.canGrab(h.object.userData.i) ? h.object.userData.i : -1;
@@ -613,7 +648,7 @@ addEventListener('keyup', e => {
 stage.addEventListener('wheel', e => {
   if (G.act !== 'carry' || !sim.held) return;
   e.preventDefault(); e.stopPropagation();
-  setHandY(sim.held.target.y - Math.sign(e.deltaY) * 0.15);
+  setHandY((sim.held.goal || sim.held.target).y - Math.sign(e.deltaY) * 0.15);
 }, { capture: true, passive: false });
 for (const [id, dir] of [['upb', 1], ['downb', -1]]) {
   const b = $(id);
@@ -706,8 +741,36 @@ for (const e of REACTS) {
   const b = document.createElement('button');
   b.type = 'button'; b.id = 'laser'; b.title = 'Puntero láser'; b.setAttribute('aria-label', 'Puntero láser');
   b.setAttribute('aria-pressed', 'false');
-  b.onclick = () => { G.laser = !G.laser; b.setAttribute('aria-pressed', String(G.laser)); say(G.laser ? 'Láser encendido: mueve el cursor para distraer' : 'Láser apagado'); publish(true); };
+  b.onclick = () => { G.laser = !G.laser; b.setAttribute('aria-pressed', String(G.laser)); say(G.laser ? 'Láser encendido: mueve el cursor para distraer' : 'Láser apagado'); publish(true); hud(); };
   $('reacts').append(b);
+  // panel de color y tamaño (aparece al encender el láser)
+  const panel = document.createElement('div'); panel.id = 'lzopts'; panel.hidden = true; panel.setAttribute('aria-label', 'Opciones del láser');
+  const rowC = document.createElement('div'); rowC.className = 'r'; rowC.setAttribute('role', 'group'); rowC.setAttribute('aria-label', 'Color');
+  const rowS = document.createElement('div'); rowS.className = 'r'; rowS.setAttribute('role', 'group'); rowS.setAttribute('aria-label', 'Tamaño');
+  for (const [k, c] of Object.entries(LASER_COLORS)) {
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'c'; x.dataset.c = k;
+    x.style.setProperty('--c', c.css); x.title = c.name; x.setAttribute('aria-label', 'Color ' + c.name); x.append(document.createElement('i'));
+    x.onclick = () => setLaserOpt(k, null); rowC.append(x);
+  }
+  for (const [k, z] of Object.entries(LASER_SIZES)) {
+    const x = document.createElement('button'); x.type = 'button'; x.className = 's'; x.dataset.s = k;
+    const dot = document.createElement('i'); const px = { 1: 6, 2: 10, 3: 15 }[k]; dot.style.width = dot.style.height = px + 'px';
+    x.title = z.name; x.setAttribute('aria-label', 'Tamaño ' + z.name); x.append(dot);
+    x.onclick = () => setLaserOpt(null, +k); rowS.append(x);
+  }
+  panel.append(rowC, rowS);
+  document.body.append(panel);
+  try { const o = JSON.parse(localStorage.getItem('derrumbe-laser') || 'null'); if (o && LASER_COLORS[o.c]) G.lzColor = o.c; if (o && LASER_SIZES[o.s]) G.lzSize = o.s; } catch {}
+  setLaserOpt(null, null);
+}
+function setLaserOpt(c, sz) {
+  if (c) G.lzColor = c;
+  if (sz) G.lzSize = sz;
+  document.documentElement.style.setProperty('--lz', LASER_COLORS[G.lzColor].css);
+  for (const x of document.querySelectorAll('#lzopts .c')) x.setAttribute('aria-pressed', String(x.dataset.c === G.lzColor));
+  for (const x of document.querySelectorAll('#lzopts .s')) x.setAttribute('aria-pressed', String(+x.dataset.s === G.lzSize));
+  try { localStorage.setItem('derrumbe-laser', JSON.stringify({ c: G.lzColor, s: G.lzSize })); } catch {}
+  if (G.laser) publish(true);
 }
 
 $('left').onclick = () => { G.spin += Math.PI / 4; };
@@ -754,7 +817,7 @@ function publish(force) {
   }
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur, lz: G.laser };
+    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur, lz: G.laser ? { c: G.lzColor, s: G.lzSize } : false };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -797,7 +860,7 @@ function onRoom(peers) {
     const c = p.presence.c, seat = p.presence.seat;
     const ok = Array.isArray(c) && c.length === 3 && c.every(v => typeof v === 'number' && isFinite(v)) &&
       Math.abs(c[0]) < 30 && Math.abs(c[2]) < 30 && c[1] > -2 && c[1] < 40;
-    G.curs[seat] = ok ? { p: c, at: performance.now(), name: cleanName(p.presence.name) || G.names[seat], lz: p.presence.lz === true } : null;
+    G.curs[seat] = ok ? { p: c, at: performance.now(), name: cleanName(p.presence.name) || G.names[seat], lz: cleanLaser(p.presence.lz) } : null;
   }
   // reacciones de los demás (también de quien está mirando)
   for (const p of peers) {
@@ -927,6 +990,9 @@ function hud() {
   $('carry').hidden = !(canAct() && G.act === 'carry');
   $('reacts').hidden = !G.mode;
   $('laser').hidden = G.mode !== 'online' || !(G.seat === 'A' || G.seat === 'B');
+  const lp = $('lzopts');
+  if (lp) lp.hidden = $('laser').hidden || !G.laser;
+  if (lp && !lp.hidden) { const r = $('laser').getBoundingClientRect(); lp.style.top = Math.max(8, r.top + r.height / 2 - lp.offsetHeight / 2) + 'px'; }
   const sc = scoreOf(G.g), any = !!G.mode && sim;
   for (const seat of ['A', 'B']) {
     const el = $(seat === 'A' ? 'sa' : 'sb');
@@ -962,7 +1028,7 @@ function frame(now) {
             }
           }
         } else if (G.act === 'carry') {
-          if (G.lift && sim.held) setHandY(sim.held.target.y + G.lift * 3 * dt);
+          if (G.lift && sim.held) setHandY((sim.held.goal || sim.held.target).y + G.lift * 3 * dt);
           if (sim.fallen(G.held)) lose();
         } else if (G.act === 'paused') {   // soltaste a medio sacar: el turno sigue con ese bloque
           if (isNormal()) { if (sim.fallen(G.held)) lose(); }
@@ -1007,7 +1073,7 @@ function frame(now) {
     } else tension.visible = fingertip.visible = false;
     // cursor del rival (con láser: punto rojo con estela)
     laserFade(dt);
-    let headOn = false;
+    for (const h of Object.values(laserHeads)) h.userData.on = false;
     for (const seat of ['A', 'B']) {
       const sp = cursorMarks[seat], c = G.curs[seat];
       const show = G.mode === 'online' && seat !== G.seat && c && performance.now() - c.at < 6000;
@@ -1018,18 +1084,19 @@ function frame(now) {
       if (!wasOn) sp.position.copy(tmp); else sp.position.lerp(tmp, 1 - Math.exp(-dt * 18));
       if (c.lz) {   // el punto con nombre se oculta; su posición guía la cabeza y la estela del láser
         sp.visible = false;
-        laserTrail(seat, sp.position, dt);
-        laserHead.position.copy(sp.position); headOn = true;
+        laserTrail(seat, sp.position, dt, c.lz);
+        laserHead(seat, sp.position, c.lz);
       } else { delete laserLast[seat]; sp.visible = true; }
     }
     // tu propio láser también se ve en tu pantalla, para que sepas por dónde va
     if (G.mode === 'online' && G.laser && G.cur) {
       tmp.set(G.cur[0], G.cur[1], G.cur[2]);
       const me = laserLast.me ? laserLast.me.clone().lerp(tmp, 1 - Math.exp(-dt * 30)) : tmp.clone();
-      laserTrail('me', me, dt);
-      if (!headOn) { laserHead.position.copy(me); headOn = true; }
+      const opt = { c: G.lzColor, s: G.lzSize };
+      laserTrail('me', me, dt, opt);
+      laserHead('me', me, opt);
     } else delete laserLast.me;
-    laserHead.visible = headOn;
+    for (const h of Object.values(laserHeads)) h.visible = h.userData.on;
     // dónde caería el bloque que llevas (modo normal)
     if (isAuth() && G.act === 'carry' && G.held >= 0) {
       const m = meshes[G.held];

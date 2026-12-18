@@ -16,6 +16,8 @@ const TOL = 0.006;                         // variación de fábrica de la altur
 // madera: cuesta más empezar a moverla (estática) que mantenerla deslizando (dinámica).
 // El bloque que llevas en la mano es el que desliza; el resto de la torre se agarra con la estática.
 const MU_STATIC = 0.45, MU_SLIDE = 0.28;
+const RELEASE_KEEP = 0.12; // qué parte de la velocidad conserva el bloque al soltarlo
+const HAND_SPEED = 9;      // la mano va hacia donde apuntas, pero no más rápido que una mano de verdad
 const LIFT_MAX = 26;                       // hasta dónde puede subir la mano
 
 export const ready = RAPIER.init();
@@ -102,6 +104,11 @@ export class Sim {
       this.acc -= DT;
       const h = this.held;
       if (h && h.target) {
+        if (h.goal) {   // acercar la mano al objetivo con velocidad limitada
+          const dx = h.goal.x - h.target.x, dy = h.goal.y - h.target.y, dz = h.goal.z - h.target.z;
+          const d = Math.hypot(dx, dy, dz), mv = HAND_SPEED * DT;
+          h.target = d <= mv ? { ...h.goal } : { x: h.target.x + dx * mv / d, y: h.target.y + dy * mv / d, z: h.target.z + dz * mv / d };
+        }
         const rb = this.blocks[h.i].rb, p0 = rb.translation(), q = rb.rotation();
         const d = rotate(q, h.local), p = { x: p0.x + d.x, y: p0.y + d.y, z: p0.z + d.z };
         // pulso de la mano: entre más rápido se mueve, menos precisa (tiembla de lado y arriba/abajo)
@@ -205,14 +212,14 @@ export class Sim {
     this.wakeAll();
     const rb = this.blocks[i].rb, p = rb.translation();
     const local = rotate(conj(rb.rotation()), { x: point.x - p.x, y: point.y - p.y, z: point.z - p.z });
-    this.held = { i, local, target: { ...point }, spd: 0, n: { x: 0, y: 0, z: 0 }, q0: { ...rb.rotation() } };
+    this.held = { i, local, target: { ...point }, goal: { ...point }, spd: 0, n: { x: 0, y: 0, z: 0 }, q0: { ...rb.rotation() } };
     rb.setAngularDamping(3);
     this.blocks[i].col.setFriction(MU_SLIDE);
   }
   moveHand(p) {
     if (!this.held) return;
     const r = Math.hypot(p.x, p.z), k = r > 9 ? 9 / r : 1;
-    this.held.target = { x: p.x * k, y: Math.min(LIFT_MAX, Math.max(0.3, p.y)), z: p.z * k };
+    this.held.goal = { x: p.x * k, y: Math.min(LIFT_MAX, Math.max(0.3, p.y)), z: p.z * k };
   }
   turnHeld() {   // girar 90° el bloque en la mano (modo normal)
     if (this.held) this.held.q0 = mul({ x: 0, y: S2, z: 0, w: S2 }, this.held.q0);
@@ -234,6 +241,10 @@ export class Sim {
     if (!this.held) return;
     const rb = this.blocks[this.held.i].rb;
     rb.resetForces(true); rb.resetTorques(true); rb.setAngularDamping(0.1);
+    // los dedos frenan el bloque antes de soltarlo: no sale disparado por inercia (antes, varios clics lo sacaban)
+    const v = rb.linvel(), w = rb.angvel(), k = RELEASE_KEEP;
+    rb.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+    rb.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
     this.blocks[this.held.i].col.setFriction(MU_STATIC);
     this.held = null;
   }
