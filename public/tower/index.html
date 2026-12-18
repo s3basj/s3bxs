@@ -70,6 +70,22 @@ header>*{pointer-events:auto}
 #carry{gap:6px}
 #carry button{min-width:52px;font-size:16px}
 </style>
+<style>
+#reacts{position:fixed;right:max(10px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:6}
+#reacts[hidden]{display:none}
+#reacts button,.float span{font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
+#reacts button{width:48px;height:48px;min-height:0;padding:0;border-radius:50%;background:var(--panel);backdrop-filter:blur(8px);font-size:26px;line-height:1;transition:transform .12s}
+#reacts button:active{transform:scale(.88)}
+#reacts button:hover{background:rgba(255,255,255,.16)}
+#floats{position:fixed;inset:0;pointer-events:none;z-index:7;overflow:hidden}
+.float{position:absolute;display:flex;flex-direction:column;align-items:center;animation:rise 2.4s ease-out forwards}
+.float span{font-size:54px;line-height:1;filter:drop-shadow(0 3px 6px rgba(0,0,0,.35))}
+.float small{margin-top:2px;background:var(--panel);border-radius:10px;padding:2px 8px;font-size:13px;font-weight:600;white-space:nowrap}
+@keyframes rise{0%{transform:translateY(0) scale(.5);opacity:0}12%{transform:translateY(-20px) scale(1.15);opacity:1}70%{opacity:1}100%{transform:translateY(-260px) scale(1);opacity:0}}
+@media (max-width:520px){#reacts button{width:42px;height:42px;font-size:22px}#reacts{gap:6px}}
+</style>
+<div id="reacts" hidden aria-label="Reacciones"></div>
+<div id="floats" aria-live="polite"></div>
 <div id="hud">
   <div id="msg">Cargando la torre…</div>
   <div id="tip">Mueve la mano despacio para tener pulso; rápido jala más fuerte pero tiembla. Si la línea se pone roja estás jalando duro y puedes arrastrar la torre. Gira la vista con clic derecho (en el celular, con dos dedos).</div>
@@ -260,7 +276,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, ptr: null, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, ptr: null, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -541,6 +557,38 @@ for (const seat of ['A', 'B']) {
   chip.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === chip) { e.preventDefault(); editName(seat); } });
 }
 
+// ---------------- reacciones ----------------
+const REACTS = ['😂', '😮', '😱', '👏', '😅', '🔥'];
+const REACT_NAMES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'por poco', '🔥': 'fuego' };
+function showReact(e, who, seat) {
+  const f = document.createElement('div');
+  f.className = 'float';
+  const mineSide = !who;   // las tuyas salen junto a los botones; las del otro, un poco más a la izquierda
+  f.style.right = (mineSide ? 64 + Math.random() * 40 : 120 + Math.random() * 90) + 'px';
+  f.style.top = (48 + Math.random() * 18) + '%';
+  const em = document.createElement('span'); em.textContent = e; f.append(em);
+  if (who) {
+    const n = document.createElement('small'); n.textContent = who;
+    n.style.color = seat === 'A' ? 'var(--a)' : seat === 'B' ? 'var(--b)' : 'var(--ink)';
+    f.append(n);
+  }
+  $('floats').append(f);
+  setTimeout(() => f.remove(), 2500);
+}
+for (const e of REACTS) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', 'Reaccionar: ' + REACT_NAMES[e]); b.title = REACT_NAMES[e];
+  b.onclick = () => {
+    const now = performance.now();
+    if (now - G.rxAt < 350) return;   // sin spam
+    G.rxAt = now;
+    showReact(e, '', null);
+    G.rx = { e, n: G.rx.n + 1 };
+    publish(true);
+  };
+  $('reacts').append(b);
+}
+
 $('left').onclick = () => { G.spin += Math.PI / 4; };
 $('right').onclick = () => { G.spin -= Math.PI / 4; };
 $('again').onclick = () => {
@@ -582,7 +630,7 @@ function publish(force) {
   if (!force && now - G.pubAt < 90) return;
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1 };
+    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -620,6 +668,18 @@ function onRoom(peers) {
   if (G.mode !== 'online') return;
   if (G.seatReady) resolveSeat(peers);
   const players = peers.filter(p => !p.sameTab && p.kind === 'viewer' && (p.presence?.seat === 'A' || p.presence?.seat === 'B'));
+  // reacciones de los demás (también de quien está mirando)
+  for (const p of peers) {
+    if (p.sameTab) continue;
+    const rx = p.presence?.rx;
+    if (!rx || !Number.isInteger(rx.n)) continue;
+    const seen = G.rxSeen[p.peer];
+    G.rxSeen[p.peer] = Math.max(seen ?? 0, rx.n);
+    if (seen !== undefined && rx.n > seen && REACTS.includes(rx.e)) {
+      const seat = p.presence.seat;
+      showReact(rx.e, cleanName(p.presence.name) || (seat === 'A' || seat === 'B' ? G.names[seat] : 'Alguien'), seat);
+    }
+  }
   G.opp = G.seat === 'A' || G.seat === 'B' ? players.find(p => p.presence.seat === other(G.seat)) || null : players[0] || null;
   G.names = { A: 'Jugador A', B: 'Jugador B' };
   for (const p of players) G.names[p.presence.seat] = cleanName(p.presence.name) || G.names[p.presence.seat];
@@ -729,6 +789,7 @@ function hud() {
   $('again').hidden = !(G.g.over && (G.mode === 'local' || G.seat === 'A' || G.seat === 'B'));
   $('tip').hidden = !(canAct() && (G.act === 'idle' || G.act === 'pull' || G.act === 'paused'));
   $('carry').hidden = !(canAct() && G.act === 'carry');
+  $('reacts').hidden = !G.mode;
   const lvl = G.mode ? (isNormal() ? 'Normal' : 'Fácil') : '';
   $('brandlvl').textContent = lvl ? '· ' + lvl : '';
 }
