@@ -43,6 +43,9 @@ header>*{pointer-events:auto}
 .chip b{color:var(--ink);font-weight:600;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip small{color:var(--mute);font-size:13px}
 #roomchip{gap:6px}
+.chip.edit{cursor:pointer}
+.chip.edit:hover b{text-decoration:underline dotted}
+.nameedit{width:8.5em;min-height:28px;border-radius:10px;border:2px solid currentColor;background:#fff8ee;color:#22160c;padding:0 8px;font:600 15px Fredoka,system-ui}
 #roomchip code{font:600 16px Fredoka,system-ui;letter-spacing:2px;color:var(--wood)}
 #roomchip button{min-height:32px;padding:0 10px;background:rgba(255,255,255,.1);font-size:13px}
 .spacer{flex:1}
@@ -134,6 +137,7 @@ header>*{pointer-events:auto}
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script type="importmap">
 {"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -482,6 +486,46 @@ for (const [id, dir] of [['upb', 1], ['downb', -1]]) {
 $('turnb').onclick = () => { if (G.act === 'carry') sim.turnHeld(); };
 $('letgo').onclick = () => letGo();
 
+// ---------------- nombres editables ----------------
+const canEditName = seat => G.mode === 'local' || (G.mode === 'online' && G.seat === seat);
+function editName(seat) {
+  if (!canEditName(seat)) return;
+  const b = $(seat === 'A' ? 'na' : 'nb');
+  if (!b.isConnected) return;
+  const inp = document.createElement('input');
+  inp.className = 'nameedit'; inp.maxLength = 16; inp.value = G.names[seat] || '';
+  inp.setAttribute('aria-label', 'Nombre');
+  b.replaceWith(inp); inp.focus(); inp.select();
+  let cancel = false;
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') inp.blur();
+    if (e.key === 'Escape') { cancel = true; inp.blur(); }
+  });
+  inp.addEventListener('click', e => e.stopPropagation());
+  inp.addEventListener('blur', () => {
+    const v = cleanName(inp.value);
+    inp.replaceWith(b);
+    if (!cancel && v) setName(seat, v);
+    hud();
+  }, { once: true });
+}
+function setName(seat, v) {
+  G.names[seat] = v;
+  if (G.mode === 'online') {
+    G.myName = v; $('name').value = v;
+    try { localStorage.setItem('derrumbe-name', v); } catch {}
+    publish(true);
+  } else {
+    try { localStorage.setItem('derrumbe-local-names', JSON.stringify(G.names)); } catch {}
+  }
+}
+for (const seat of ['A', 'B']) {
+  const chip = $(seat === 'A' ? 'pa' : 'pb');
+  chip.addEventListener('click', () => editName(seat));
+  chip.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === chip) { e.preventDefault(); editName(seat); } });
+}
+
 $('left').onclick = () => { G.spin += Math.PI / 4; };
 $('right').onclick = () => { G.spin -= Math.PI / 4; };
 $('again').onclick = () => {
@@ -520,7 +564,7 @@ const cleanName = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]
 function publish(force) {
   if (G.mode !== 'online' || !G.r || !sim) return;
   const now = performance.now();
-  if (!force && now - G.pubAt < 66) return;
+  if (!force && now - G.pubAt < 90) return;
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
     h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1 };
@@ -609,7 +653,8 @@ async function goOnline(raw) {
 
 function goLocal(g, s) {
   G.mode = 'local'; G.seat = null; G.code = '';
-  G.names = { A: 'Jugador 1', B: 'Jugador 2' };
+  G.names = { A: G.myName || 'Jugador 1', B: 'Jugador 2' };
+  try { const n = JSON.parse(localStorage.getItem('derrumbe-local-names') || 'null'); if (n) G.names = { A: cleanName(n.A) || G.names.A, B: cleanName(n.B) || G.names.B }; } catch {}
   G.g = g || { gen: 0, turn: 0, over: false, loser: null, diff: G.pick };
   newGame(G.g.gen);
   const arr = s && Sim.decode(s);
@@ -650,12 +695,20 @@ function statusText() {
 function hud() {
   const [t, warn] = statusText();
   const m = $('msg'); m.textContent = t; m.classList.toggle('warn', !!warn);
-  $('na').textContent = G.names.A; $('nb').textContent = G.names.B;
+  if ($('na')) $('na').textContent = G.names.A;   // no existen mientras se edita el nombre
+  if ($('nb')) $('nb').textContent = G.names.B;
   const act = sim && !G.g.over ? activeSeat() : null;
   $('pa').classList.toggle('on', act === 'A');
   $('pb').classList.toggle('on', act === 'B');
-  $('ta').textContent = G.mode === 'online' && G.seat === 'A' ? 'tú' : '';
-  $('tb').textContent = G.mode === 'online' && G.seat === 'B' ? 'tú' : '';
+  for (const seat of ['A', 'B']) {
+    const mine = G.mode === 'online' && G.seat === seat, can = canEditName(seat);
+    $(seat === 'A' ? 'ta' : 'tb').textContent = (mine ? 'tú' : '') + (can ? ' ✎' : '');
+    const chip = $(seat === 'A' ? 'pa' : 'pb');
+    chip.classList.toggle('edit', can);
+    chip.title = can ? 'Toca para cambiar el nombre' : '';
+    chip.tabIndex = can ? 0 : -1;
+    chip.setAttribute('role', can ? 'button' : 'group');
+  }
   $('roomchip').hidden = G.mode !== 'online';
   $('code').textContent = G.code;
   $('again').hidden = !(G.g.over && (G.mode === 'local' || G.seat === 'A' || G.seat === 'B'));
@@ -790,72 +843,116 @@ $('dnormal').onclick = () => setPick('normal');
 // Imita lo que el juego necesita de una sala: presencia de cada jugador, lista de participantes y estado de conexión.
 // El primero que entra con un código queda de anfitrión; el segundo se conecta a él.
 const PREFIX = 'derrumbe-s3bxs-';
+// Dos vías a la vez para que la sala funcione en cualquier red:
+//  1) directa entre navegadores (WebRTC con PeerJS): rápida, pero falla en algunas redes (datos móviles, ciertos routers);
+//  2) un servidor público de mensajes (MQTT por WebSocket) que reenvía todo: funciona en cualquier red.
+// Cada mensaje sale por todas las vías abiertas y lleva un número de orden; los repetidos o viejos se ignoran.
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 function p2pRoom() {
-  return { join: code => joinP2P(PREFIX + code) };
+  return { join: code => joinRoom(PREFIX + code) };
 }
-function joinP2P(id) {
+function joinRoom(room) {
   return new Promise((resolve, reject) => {
-    let peer = null, conn = null, closed = false, isHost = false, connected = false, retryT = 0, sendT = 0, settled = false;
-    const me = { peer: '', sameTab: true, isMe: true, kind: 'viewer', guest: false, by: null, presence: {}, updatedAt: Date.now() };
-    let opp = null;
+    const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-5);
+    const topic = 'derrumbe-s3bxs/v1/' + room + '/';
+    const me = { peer: id, sameTab: true, isMe: true, kind: 'viewer', guest: false, by: null, presence: {}, updatedAt: Date.now() };
+    const others = new Map();   // id -> { peer, presence, q, seen }
     const peerFns = new Set(), connFns = new Set();
-    const list = () => (opp ? [me, opp] : [me]);
+    let closed = false, settled = false, sendT = 0, seq = 0, connected = false;
+    const list = () => [me, ...[...others.values()].map(o => ({ peer: o.peer, sameTab: false, isMe: false, kind: 'viewer', guest: false, by: null, presence: o.presence, updatedAt: o.seen }))];
     const emitPeers = () => { const peers = list(); peerFns.forEach(f => f({ peers, joined: [], left: [], updated: [] })); };
-    const setConnected = c => { if (c !== connected) { connected = c; connFns.forEach(f => f(c)); } };
-    const opts = window.DERRUMBE_PEER || {};
-    const flush = () => { sendT = 0; if (conn && conn.open) { try { conn.send(me.presence); } catch {} } };
     const done = () => { if (!settled) { settled = true; resolve(api); } };
     const fail = e => { if (!settled) { settled = true; reject(e); } };
 
+    // ---- recibir (de cualquier vía) ----
+    function deliver(d) {
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      const from = typeof d.f === 'string' ? d.f.slice(0, 40) : '';
+      if (!from || from === id) return;
+      if (d.bye) { if (others.delete(from)) emitPeers(); return; }
+      if (!Number.isInteger(d.q) || !d.p || typeof d.p !== 'object' || Array.isArray(d.p)) return;
+      const o = others.get(from);
+      if (o) { o.seen = Date.now(); if (d.q <= o.q) return; }
+      others.set(from, { peer: from, presence: d.p, q: d.q, seen: Date.now() });
+      emitPeers();
+      if (!o) flush();   // alguien nuevo: que nos vea de una vez
+    }
+    // ---- enviar (por todas las vías abiertas) ----
+    function sendRaw(msg) {
+      const txt = JSON.stringify(msg);
+      for (const c of mq) if (c.connected) { try { c.publish(topic + id, txt, { qos: 0 }); } catch {} }
+      if (conn && conn.open) { try { conn.send(msg); } catch {} }
+    }
+    function flush() { sendT = 0; if (!closed) sendRaw({ f: id, q: ++seq, p: me.presence }); }
+    function refreshConn() {
+      const c = mq.some(x => x.connected) || !!(peer && peer.open && !peer.disconnected);
+      if (c !== connected) { connected = c; connFns.forEach(f => f(c)); }
+      if (c) done();
+    }
+
+    // ---- vía 1: servidor de mensajes ----
+    const mq = [];
+    if (typeof mqtt === 'object' && mqtt && typeof mqtt.connect === 'function') {
+      for (const url of BROKERS) {
+        let c;
+        try { c = mqtt.connect(url, { clientId: 'drb_' + id + '_' + mq.length, clean: true, keepalive: 30, reconnectPeriod: 3000, connectTimeout: 10000 }); }
+        catch { continue; }
+        mq.push(c);
+        c.on('connect', () => { c.subscribe(topic + '+', { qos: 0 }); refreshConn(); flush(); });
+        c.on('close', refreshConn); c.on('offline', refreshConn); c.on('error', () => {});
+        c.on('message', (t, buf) => {
+          if (!t.startsWith(topic)) return;
+          let d; try { d = JSON.parse(typeof buf === 'string' ? buf : new TextDecoder().decode(buf)); } catch { return; }
+          if (d && d.f !== t.slice(topic.length)) return;   // el remitente debe coincidir con su canal
+          deliver(d);
+        });
+      }
+    }
+
+    // ---- vía 2: directa entre navegadores ----
+    let peer = null, conn = null, retryT = 0;
+    const opts = window.DERRUMBE_PEER || {};
     function attach(c) {
       conn = c;
       c.on('open', flush);
-      c.on('data', d => {
-        if (!d || typeof d !== 'object' || Array.isArray(d)) return;
-        opp = { peer: c.peer, sameTab: false, isMe: false, kind: 'viewer', guest: false, by: null, presence: d, updatedAt: Date.now() };
-        emitPeers();
-      });
-      const gone = () => {
-        if (conn !== c) return;
-        conn = null; opp = null; emitPeers();
-        if (!isHost && !closed) retryT = setTimeout(host, 2500);   // si se fue el anfitrión, la sala sigue con quien quede
-      };
+      c.on('data', deliver);
+      const gone = () => { if (conn !== c) return; conn = null; if (!isHost && !closed) retryT = setTimeout(host, 2500); };
       c.on('close', gone); c.on('error', gone);
     }
+    let isHost = false;
     function watch(p) {
-      p.on('disconnected', () => { setConnected(false); if (!closed && !p.destroyed) { try { p.reconnect(); } catch {} } });
+      p.on('disconnected', () => { refreshConn(); if (!closed && !p.destroyed) { try { p.reconnect(); } catch {} } });
+      p.on('open', refreshConn);
     }
     function host() {
-      if (closed) return;
+      if (closed || typeof Peer !== 'function') return;
       try { peer?.destroy(); } catch {}
-      const p = peer = new Peer(id, opts);
+      const p = peer = new Peer(room, opts);
       watch(p);
-      p.on('open', pid => { isHost = true; me.peer = pid; setConnected(true); done(); emitPeers(); });
-      p.on('connection', c => {
-        if (conn && conn.open) { c.on('open', () => c.close()); return; }   // sala de dos
-        attach(c);
-      });
-      p.on('error', err => {
-        if (err.type === 'unavailable-id') { p.destroy(); guest(); }
-        else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') { setConnected(false); fail(err); }
-      });
+      p.on('open', () => { isHost = true; });
+      p.on('connection', c => { if (conn && conn.open) { c.on('open', () => c.close()); return; } attach(c); });
+      p.on('error', err => { if (err.type === 'unavailable-id') { p.destroy(); guest(); } else refreshConn(); });
     }
     function guest() {
       if (closed) return;
       const p = peer = new Peer(undefined, opts);
       watch(p);
-      p.on('open', pid => {
-        isHost = false; me.peer = pid; setConnected(true); done();
-        attach(p.connect(id, { reliable: true, serialization: 'json' }));
-        emitPeers();
-      });
-      p.on('error', err => {
-        if (err.type === 'peer-unavailable') { p.destroy(); retryT = setTimeout(host, 1200); }
-        else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') { setConnected(false); fail(err); }
-      });
+      p.on('open', () => { isHost = false; attach(p.connect(room, { reliable: true, serialization: 'json' })); });
+      p.on('error', err => { if (err.type === 'peer-unavailable') { p.destroy(); retryT = setTimeout(host, 1200); } else refreshConn(); });
     }
+
+    // latido: seguimos aquí; quien no dé señales en 9 s se fue
+    const hb = setInterval(() => {
+      flush();
+      const now = Date.now(); let ch = false;
+      for (const [k, o] of others) if (now - o.seen > 9000) { others.delete(k); ch = true; }
+      if (ch) emitPeers();
+    }, 2500);
+    const bye = () => sendRaw({ f: id, bye: true });
+    addEventListener('pagehide', bye);
+
     const api = {
-      name: id,
+      name: room,
       presence(patch) {
         for (const [k, v] of Object.entries(patch)) { if (v === null) delete me.presence[k]; else me.presence[k] = v; }
         me.updatedAt = Date.now();
@@ -867,13 +964,15 @@ function joinP2P(id) {
       onConnection(fn) { connFns.add(fn); setTimeout(() => fn(connected), 0); return () => connFns.delete(fn); },
       connected: () => connected,
       leave() {
-        closed = true; clearTimeout(retryT); clearTimeout(sendT);
+        bye(); closed = true; clearTimeout(retryT); clearTimeout(sendT); clearInterval(hb);
+        removeEventListener('pagehide', bye);
         try { conn?.close(); } catch {}
         try { peer?.destroy(); } catch {}
+        for (const c of mq) { try { c.end(true); } catch {} }
         return Promise.resolve();
       },
     };
-    if (typeof Peer !== 'function') { fail(new Error('peerjs')); return; }
+    if (!mq.length && typeof Peer !== 'function') { fail(new Error('sin conexión')); return; }
     host();
     setTimeout(() => fail(new Error('timeout')), 15000);
   });
@@ -884,7 +983,7 @@ async function start() {
   catch { lmsg('No se pudo cargar el motor de física. Recarga la página.'); return; }
   $('local').disabled = false;
   newGame(0); G.act = 'idle';
-  if (typeof Peer === 'function') {
+  if (typeof Peer === 'function' || typeof mqtt === 'object') {
     G.room = p2pRoom();
     $('create').disabled = false; $('joinb').disabled = false;
     lmsg('');
