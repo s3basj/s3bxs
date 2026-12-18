@@ -5,7 +5,18 @@ export const H = 0.6, W = 1, L = 3, LEVELS = 18, N = 54, GRAV = -30;
 const FOOT = 1.5;            // media anchura de la huella de la torre
 const DROP = 0.5 * H;        // cuánto debe bajar un bloque para contar como caído
 const DT = 1 / 120;
-const PULL = { k: 420, c: 26, max: 80 };   // "dedo": resorte con fuerza limitada
+// "mano": resorte con fuerza limitada a lo que puede hacer una persona (unas 40 veces el peso de un bloque).
+// Entre más lejos va la mano del bloque, más fuerza: un tirón rápido jala fuerte, uno lento es suave.
+const PULL = { k: 1500, c: 35, max: 1200 };
+export const TENSE = 600;                  // fuerza a la que la línea del dedo ya se ve roja
+const GRIP = { k: 900, c: 60, max: 150 };  // los dedos sostienen el bloque derecho: aceleración angular deseada y torque máximo
+const TREMOR = { per: 0.02, calm: 1, max: 0.3 };   // pulso: moverse rápido hace temblar la mano
+const SHORT = 0.015;                       // algunos bloques del centro son un poco más bajos (flojos)
+const TOL = 0.006;                         // variación de fábrica de la altura de los bloques
+// madera: cuesta más empezar a moverla (estática) que mantenerla deslizando (dinámica).
+// El bloque que llevas en la mano es el que desliza; el resto de la torre se agarra con la estática.
+const MU_STATIC = 0.45, MU_SLIDE = 0.28;
+const LIFT_MAX = 26;                       // hasta dónde puede subir la mano
 
 export const ready = RAPIER.init();
 
@@ -35,6 +46,13 @@ export function rotate(q, v) {   // q * v * q⁻¹
   };
 }
 const conj = q => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+const mul = (a, b) => ({
+  w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+  y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+  z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+});
+const cap = (v, m) => { const n = Math.hypot(v.x, v.y, v.z); return n > m ? { x: v.x * m / n, y: v.y * m / n, z: v.z * m / n } : v; };
 
 export class Sim {
   constructor(seed) {
@@ -54,7 +72,7 @@ export class Sim {
       const pat = r(), side = r() < 0.5 ? 0 : 2;
       const short = j => lv < LEVELS - 1 && pat < 0.6 && j === 1;
       for (let j = 0; j < 3; j++) {
-        const hy = (H - (short(j) ? 0.045 : 0) + (r() - 0.5) * 0.004) / 2;
+        const hy = (H - (short(j) ? SHORT : 0) + (r() - 0.5) * TOL) / 2;
         const hx = (L - 0.04 - r() * 0.03) / 2;
         const hz = (W - 0.03 - r() * 0.015) / 2;
         const off = (j - 1) * W, even = lv % 2 === 0;
@@ -62,9 +80,9 @@ export class Sim {
           .setTranslation(even ? 0 : off, base + hy, even ? off : 0)
           .setRotation(even ? QX : QZ)
           .setLinearDamping(0.05).setAngularDamping(0.1));
-        w.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz)
-          .setDensity(1 / (8 * hx * hy * hz)).setFriction(0.45).setRestitution(0), rb);
-        this.blocks.push({ rb, half: { x: hx, y: hy, z: hz }, tone: r(), rest: base + hy });
+        const col = w.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+          .setDensity(1 / (8 * hx * hy * hz)).setFriction(MU_STATIC).setRestitution(0), rb);
+        this.blocks.push({ rb, col, half: { x: hx, y: hy, z: hz }, tone: r(), rest: base + hy });
         top = Math.max(top, 2 * hy);
       }
       base += top + 0.002;
@@ -86,18 +104,34 @@ export class Sim {
       if (h && h.target) {
         const rb = this.blocks[h.i].rb, p0 = rb.translation(), q = rb.rotation();
         const d = rotate(q, h.local), p = { x: p0.x + d.x, y: p0.y + d.y, z: p0.z + d.z };
+        // pulso de la mano: entre más rápido se mueve, menos precisa (tiembla de lado y arriba/abajo)
+        if (h.prev) {
+          const sp = Math.hypot(h.target.x - h.prev.x, h.target.y - h.prev.y, h.target.z - h.prev.z) / DT;
+          h.spd += (sp - h.spd) * 0.04;
+        }
+        h.prev = { ...h.target };
+        for (const k of ['x', 'y', 'z']) h.n[k] += ((Math.random() * 2 - 1) - h.n[k]) * 0.06;
+        const A = Math.min(TREMOR.max, TREMOR.per * Math.max(0, h.spd - TREMOR.calm));
+        const tg = { x: h.target.x + A * h.n.x * 3, y: h.target.y + A * h.n.y * 1.5, z: h.target.z + A * h.n.z * 3 };
         const v = rb.linvel(), a = rb.angvel();
         const vp = { x: v.x + a.y * d.z - a.z * d.y, y: v.y + a.z * d.x - a.x * d.z, z: v.z + a.x * d.y - a.y * d.x };
-        let f = {
-          x: PULL.k * (h.target.x - p.x) - PULL.c * vp.x,
-          y: PULL.k * (h.target.y - p.y) - PULL.c * vp.y,
-          z: PULL.k * (h.target.z - p.z) - PULL.c * vp.z,
+        const f = {
+          x: PULL.k * (tg.x - p.x) - PULL.c * vp.x,
+          y: PULL.k * (tg.y - p.y) - PULL.c * vp.y,
+          z: PULL.k * (tg.z - p.z) - PULL.c * vp.z,
         };
-        const m = Math.hypot(f.x, f.y, f.z);
-        h.force = m / PULL.max; h.point = p;   // tensión para dibujar la línea del dedo
-        if (m > PULL.max) f = { x: f.x * PULL.max / m, y: f.y * PULL.max / m, z: f.z * PULL.max / m };
+        h.force = Math.min(PULL.max, Math.hypot(f.x, f.y, f.z)) / TENSE; h.point = p;   // tensión para la línea del dedo
         rb.resetForces(true); rb.resetTorques(true);
-        rb.addForceAtPoint(f, p, true);
+        rb.addForceAtPoint(cap(f, PULL.max), p, true);
+        // agarre: corrige la orientación con una aceleración angular amortiguada, según la inercia del bloque
+        const qe = mul(q, conj(h.q0)), sg = qe.w < 0 ? -2 : 2;
+        const al = rotate(conj(q), {
+          x: -GRIP.k * sg * qe.x - GRIP.c * a.x,
+          y: -GRIP.k * sg * qe.y - GRIP.c * a.y,
+          z: -GRIP.k * sg * qe.z - GRIP.c * a.z,
+        });
+        const I = rb.principalInertia();
+        rb.addTorque(cap(rotate(q, { x: al.x * I.x, y: al.y * I.y, z: al.z * I.z }), GRIP.max), true);
       }
       this.world.step();
     }
@@ -171,18 +205,36 @@ export class Sim {
     this.wakeAll();
     const rb = this.blocks[i].rb, p = rb.translation();
     const local = rotate(conj(rb.rotation()), { x: point.x - p.x, y: point.y - p.y, z: point.z - p.z });
-    this.held = { i, local, target: { ...point } };
+    this.held = { i, local, target: { ...point }, spd: 0, n: { x: 0, y: 0, z: 0 }, q0: { ...rb.rotation() } };
     rb.setAngularDamping(3);
+    this.blocks[i].col.setFriction(MU_SLIDE);
   }
   moveHand(p) {
     if (!this.held) return;
     const r = Math.hypot(p.x, p.z), k = r > 9 ? 9 / r : 1;
-    this.held.target = { x: p.x * k, y: Math.max(0.3, p.y), z: p.z * k };
+    this.held.target = { x: p.x * k, y: Math.min(LIFT_MAX, Math.max(0.3, p.y)), z: p.z * k };
+  }
+  turnHeld() {   // girar 90° el bloque en la mano (modo normal)
+    if (this.held) this.held.q0 = mul({ x: 0, y: S2, z: 0, w: S2 }, this.held.q0);
+  }
+  topSurface(skip = -1) {   // altura de la cara de arriba de la torre
+    let y = 0;
+    this.blocks.forEach(({ rb, half }, k) => {
+      if (k === skip || !rb.isEnabled() || !this.onTower(k)) return;
+      y = Math.max(y, rb.translation().y + half.y);
+    });
+    return y;
+  }
+  letGo(i) {   // modo normal: soltar el bloque donde está; debe quedar encima de la torre
+    this.release();
+    this.wakeAll();
+    this.blocks[i].rest = this.topSurface(i) + this.blocks[i].half.y;
   }
   release() {
     if (!this.held) return;
     const rb = this.blocks[this.held.i].rb;
     rb.resetForces(true); rb.resetTorques(true); rb.setAngularDamping(0.1);
+    this.blocks[this.held.i].col.setFriction(MU_STATIC);
     this.held = null;
   }
   isOut(i) {   // la caja del bloque ya no toca la huella de la torre

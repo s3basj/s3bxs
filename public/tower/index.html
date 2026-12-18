@@ -48,7 +48,7 @@ header>*{pointer-events:auto}
 .spacer{flex:1}
 </style>
 <header>
-  <span class="brand">Derrumbe</span>
+  <span class="brand">Derrumbe <small id="brandlvl" style="font-size:15px;color:var(--mute);text-shadow:none;font-weight:500"></small></span>
   <span class="pill chip" id="pa"><i></i><b id="na">Jugador 1</b><small id="ta"></small></span>
   <span class="pill chip" id="pb"><i></i><b id="nb">Jugador 2</b><small id="tb"></small></span>
   <span class="pill" id="roomchip" hidden>Sala <code id="code"></code><button id="copy" type="button">Invitar</button></span>
@@ -64,10 +64,18 @@ header>*{pointer-events:auto}
 .ghost{background:var(--panel);backdrop-filter:blur(8px);color:var(--ink)}
 .go{background:var(--wood);color:#3a1f08}
 .go:hover{background:#f0bd80}
+#carry{gap:6px}
+#carry button{min-width:52px;font-size:16px}
 </style>
 <div id="hud">
   <div id="msg">Cargando la torre…</div>
-  <div id="tip">Los bloques flojos salen con poca fuerza. Si la línea se pone roja, suelta.</div>
+  <div id="tip">Mueve la mano despacio para tener pulso; rápido jala más fuerte pero tiembla. Si la línea se pone roja estás jalando duro y puedes arrastrar la torre.</div>
+  <div class="row" id="carry" hidden>
+    <button class="ghost" id="upb" type="button" aria-label="Subir el bloque">▲ Subir</button>
+    <button class="ghost" id="downb" type="button" aria-label="Bajar el bloque">▼ Bajar</button>
+    <button class="ghost" id="turnb" type="button">Girar</button>
+    <button class="go" id="letgo" type="button">Soltar</button>
+  </div>
   <div class="row">
     <button class="ghost" id="left" type="button" aria-label="Girar la vista a la izquierda">⟲</button>
     <button class="go" id="again" type="button" hidden>Revancha</button>
@@ -88,6 +96,10 @@ header>*{pointer-events:auto}
 .card .go{width:100%;margin-top:14px;font-size:17px}
 .card .alt{width:100%;margin-top:10px;background:#0e3a2b;color:#fff8ee}
 .joinrow{display:flex;gap:8px}
+.seg{display:flex;gap:6px;background:#efe0cb;border-radius:16px;padding:4px}
+.seg button{flex:1;min-height:40px;border-radius:12px;background:transparent;color:#5c4a3a;font-size:16px}
+.seg button[aria-pressed="true"]{background:#fff;color:#8a4a17;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+#dhelp{margin:6px 0 0}
 .joinrow button{background:#e8d5bd;color:#22160c;flex:none}
 .or{display:flex;align-items:center;gap:10px;color:#9b8670;font-size:13px;margin:16px 0 0}
 .or::before,.or::after{content:"";height:1px;background:#e8d5bd;flex:1}
@@ -105,6 +117,12 @@ header>*{pointer-events:auto}
     <p class="sub">Saca un bloque, ponlo arriba y que no se caiga. Pierde quien tumba la torre.</p>
     <label for="name">Tu nombre</label>
     <input id="name" maxlength="16" placeholder="Por ejemplo, Sebas">
+    <label id="dlabel">Nivel</label>
+    <div class="seg" role="group" aria-labelledby="dlabel">
+      <button type="button" id="dfacil" aria-pressed="true">Fácil</button>
+      <button type="button" id="dnormal" aria-pressed="false">Normal</button>
+    </div>
+    <p class="fine" id="dhelp"></p>
     <button class="go" id="create" type="button" disabled>Crear sala en línea</button>
     <label for="join">¿Te pasaron un código?</label>
     <div class="joinrow"><input id="join" maxlength="8" placeholder="abcd" inputmode="text" autocapitalize="off"><button id="joinb" type="submit" disabled>Unirme</button></div>
@@ -209,6 +227,8 @@ function woodTexture(seed) {
 const woods = [0, 1, 2, 3].map(woodTexture);
 
 const ghostMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.22, depthWrite: false });
+const dropMark = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.3, 32), new THREE.MeshBasicMaterial({ color: '#ffe2b8', transparent: true, opacity: 0.8, depthTest: false }));
+dropMark.rotation.x = -Math.PI / 2; dropMark.visible = false; dropMark.renderOrder = 2; scene.add(dropMark);
 const ghosts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ghostMat); m.visible = false; scene.add(m); return m; });
 const tension = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({ color: '#7dffb0' }));
@@ -233,10 +253,12 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1,
+  spin: 0, hover: -1, grabFrom: null, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
+const isNormal = () => G.g.diff === 'normal';
+const cleanDiff = d => (d === 'normal' ? 'normal' : 'facil');
 const starter = gen => (gen % 2 ? 'B' : 'A');
 const activeSeat = () => (G.g.turn % 2 === 0 ? starter(G.g.gen) : other(starter(G.g.gen)));
 const isAuth = () => G.mode === 'local' || (G.mode === 'online' && G.seat === activeSeat());
@@ -293,9 +315,28 @@ function encodeMeshes() {   // lo que ve el que juega, incluido el bloque que ll
 function lose() {
   sim.release();
   G.g = { ...G.g, over: true, loser: activeSeat() };
-  G.act = 'over'; G.pressing = false;
+  G.act = 'over'; G.pressing = false; G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   publish(true); hud();
+}
+function letGo() {   // modo normal: soltar el bloque que llevas
+  if (G.act !== 'carry') return;
+  sim.letGo(G.held);
+  G.act = 'settle'; G.settleT = 0; G.lift = 0; G.dragOff = null;
+  controls.enabled = true; dropMark.visible = false;
+  hud();
+}
+function startCarry() {   // modo normal: el bloque salió y sigue en tu mano, con física
+  G.act = 'carry'; controls.enabled = false;
+  const t = sim.held.target;
+  G.dragOff = { on: true };   // si sigues presionando, el arrastre continúa
+  dragPlane.set(new THREE.Vector3(0, 1, 0), -t.y);
+  hud();
+}
+function setHandY(y) {
+  const t = sim.held && sim.held.target; if (!t) return;
+  sim.moveHand({ x: t.x, y, z: t.z });
+  dragPlane.set(new THREE.Vector3(0, 1, 0), -sim.held.target.y);
 }
 function endTurn() {
   sim.recordRest();
@@ -326,6 +367,16 @@ function drop() {
 }
 
 // ---------------- puntero ----------------
+function startPull(i, h, e) {
+  controls.enabled = false;
+  G.held = i; G.act = 'pull';
+  dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
+  sim.grab(i, h.point);
+  canvas.setPointerCapture?.(e.pointerId);
+  e.preventDefault();
+  hud();
+}
+const downRay = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), dragPlane = new THREE.Plane(), hit = new THREE.Vector3();
 function aim(e) {
   const r = canvas.getBoundingClientRect();
@@ -345,15 +396,21 @@ stage.addEventListener('pointerdown', e => {
       say(sim.onTower(i) ? 'Los dos pisos de arriba no se tocan' : 'Ese bloque ya no está en la torre');
       return;
     }
-    controls.enabled = false;
-    G.held = i; G.act = 'pull';
-    dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
-    sim.grab(i, h.point);
-    canvas.setPointerCapture?.(e.pointerId);
-    e.preventDefault();
-    hud();
+    const p = sim.pos(i); G.grabFrom = { x: p.x, y: p.y, z: p.z };
+    startPull(i, h, e);
+  } else if (G.act === 'paused') {
+    // el bloque empezado sigue siendo tuyo: se puede volver a agarrar aunque ya esté medio afuera
+    const hits = ray.intersectObjects(meshes, false);
+    const h = hits.find(x => x.object.userData.i === G.held);
+    if (h) startPull(G.held, h, e);
+    else if (hits.length) say('Primero termina de sacar el bloque que empezaste');
   } else if (G.act === 'place') {
     G.pressing = true; pickSlot();
+  } else if (G.act === 'carry') {
+    // arrastrar desde cualquier parte mueve el bloque (relativo a la cámara, sin saltos)
+    G.dragOff = { sx: e.clientX, sy: e.clientY, on: true };
+    canvas.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
   }
 }, true);
 
@@ -364,30 +421,74 @@ addEventListener('pointermove', e => {
     if (ray.ray.intersectPlane(dragPlane, hit)) sim.moveHand(hit);
   } else if (G.act === 'place') {
     pickSlot();
+  } else if (G.act === 'carry' && G.dragOff && G.dragOff.on !== false && sim.held) {
+    const t = sim.held.target, d = G.dragOff;
+    if (d.sx === undefined) { d.sx = e.clientX; d.sy = e.clientY; }
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    d.sx = e.clientX; d.sy = e.clientY;
+    // cuánto mundo es un píxel a la distancia del bloque
+    const dist = camera.position.distanceTo(tmp.set(t.x, t.y, t.z));
+    const k = 2 * dist * Math.tan(camera.fov * Math.PI / 360) / canvas.getBoundingClientRect().height;
+    const fwd = camera.getWorldDirection(new THREE.Vector3()); fwd.y = 0; fwd.normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    sim.moveHand({ x: t.x + (right.x * dx - fwd.x * dy) * k, y: t.y, z: t.z + (right.z * dx - fwd.z * dy) * k });
   } else if (G.act === 'idle' && e.pointerType === 'mouse' && canAct()) {
     const h = ray.intersectObjects(meshes, false)[0];
     G.hover = h && sim.canGrab(h.object.userData.i) ? h.object.userData.i : -1;
     canvas.style.cursor = G.hover >= 0 ? 'grab' : '';
+  } else if (G.act === 'paused' && e.pointerType === 'mouse' && canAct()) {
+    const over = ray.intersectObjects(meshes, false).some(x => x.object.userData.i === G.held);
+    canvas.style.cursor = over ? 'grab' : '';
   }
 });
 function up() {
   if (G.act === 'pull') {
-    sim.release(); G.act = 'idle'; G.held = -1; controls.enabled = true; hud();
+    sim.release(); controls.enabled = true;
+    // si apenas lo tocaste (no se movió), puedes elegir otro; si ya lo empezaste a sacar, tienes que terminarlo
+    const p = sim.pos(G.held), f = G.grabFrom;
+    if (f && Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) < 0.2) { G.act = 'idle'; G.held = -1; }
+    else G.act = 'paused';
+    hud();
   } else if (G.act === 'place' && G.pressing) {
     pickSlot(); drop();
+  } else if (G.act === 'carry' && G.dragOff) {
+    G.dragOff.on = false;   // la mano se queda quieta sosteniendo el bloque
   }
 }
 addEventListener('pointerup', up);
 addEventListener('pointercancel', up);
-addEventListener('keydown', e => { if (e.key === 'Enter' && G.act === 'place') drop(); });
+addEventListener('keydown', e => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.key === 'Enter' && G.act === 'place') drop();
+  if (G.act !== 'carry') return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); letGo(); }
+  else if (e.key === 'r' || e.key === 'R') sim.turnHeld();
+  else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); G.lift = 1; }
+  else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); G.lift = -1; }
+});
+addEventListener('keyup', e => {
+  if (['ArrowUp', 'ArrowDown', 'w', 'W', 's', 'S'].includes(e.key)) G.lift = 0;
+});
+stage.addEventListener('wheel', e => {
+  if (G.act !== 'carry' || !sim.held) return;
+  e.preventDefault(); e.stopPropagation();
+  setHandY(sim.held.target.y - Math.sign(e.deltaY) * 0.15);
+}, { capture: true, passive: false });
+for (const [id, dir] of [['upb', 1], ['downb', -1]]) {
+  const b = $(id);
+  b.addEventListener('pointerdown', e => { e.preventDefault(); G.lift = dir; b.setPointerCapture?.(e.pointerId); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => { G.lift = 0; });
+}
+$('turnb').onclick = () => { if (G.act === 'carry') sim.turnHeld(); };
+$('letgo').onclick = () => letGo();
 
 $('left').onclick = () => { G.spin += Math.PI / 4; };
 $('right').onclick = () => { G.spin -= Math.PI / 4; };
 $('again').onclick = () => {
-  G.g = { gen: G.g.gen + 1, turn: 0, over: false, loser: null };
+  G.g = { gen: G.g.gen + 1, turn: 0, over: false, loser: null, diff: cleanDiff(G.g.diff) };
   newGame(G.g.gen); publish(true); hud();
 };
-const roomLink = () => `${location.origin}${location.pathname}?sala=${G.code}`;
+const roomLink = () => `${location.origin}${location.pathname}?sala=${G.code}&nivel=${cleanDiff(G.g.diff)}`;
 $('copy').onclick = async () => {
   const url = roomLink();
   if (navigator.share && matchMedia('(pointer:coarse)').matches) {
@@ -410,7 +511,7 @@ const cleanG = x => {
   if (!x || typeof x !== 'object') return null;
   const ok = Number.isInteger(x.gen) && x.gen >= 0 && x.gen < 1e6 && Number.isInteger(x.turn) && x.turn >= 0 && x.turn < 1e5 &&
     typeof x.over === 'boolean' && (x.loser === null || x.loser === 'A' || x.loser === 'B');
-  return ok ? { gen: x.gen, turn: x.turn, over: x.over, loser: x.loser } : null;
+  return ok ? { gen: x.gen, turn: x.turn, over: x.over, loser: x.loser, diff: cleanDiff(x.diff) } : null;
 };
 const newer = (a, b) => a.gen > b.gen || (a.gen === b.gen && (a.turn > b.turn || (a.turn === b.turn && a.over && !b.over)));
 const same = (a, b) => a && a.gen === b.gen && a.turn === b.turn && a.over === b.over;
@@ -422,7 +523,7 @@ function publish(force) {
   if (!force && now - G.pubAt < 66) return;
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'place', 'settle'].includes(G.act) ? G.held : -1 };
+    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1 };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -434,6 +535,7 @@ function adopt(pg, s) {
   const arr = Sim.decode(s);
   if (arr) { sim.apply(arr); G.targets = arr; lerpToTargets(0, true); G.lastS = s; }
   G.act = G.g.over ? 'over' : 'idle'; G.held = -1; G.slot = null; G.pressing = false;
+  G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   ghosts.forEach(g => { g.visible = false; });
   publish(true);
@@ -464,6 +566,10 @@ function onRoom(peers) {
   for (const p of players) G.names[p.presence.seat] = cleanName(p.presence.name) || G.names[p.presence.seat];
   if (G.seat === 'A' || G.seat === 'B') G.names[G.seat] = G.myName || (G.seat === 'A' ? 'Jugador A' : 'Jugador B');
 
+  // el nivel lo decide quien creó la sala (jugador A)
+  const host = G.seat !== 'A' && players.find(p => p.presence.seat === 'A');
+  const hg = host && cleanG(host.presence.g);
+  if (hg && hg.gen === G.g.gen && hg.diff !== cleanDiff(G.g.diff) && G.act === 'idle') G.g = { ...G.g, diff: hg.diff };
   for (const p of players) {
     const pg = cleanG(p.presence.g);
     if (pg && newer(pg, G.g) && typeof p.presence.s === 'string') adopt(pg, p.presence.s);
@@ -488,9 +594,11 @@ async function goOnline(raw) {
   let r;
   try { r = await G.room.join(code); }
   catch { lmsg('No se pudo conectar. Revisa tu internet e intenta otra vez.'); return; }
-  history.replaceState(null, '', `${location.pathname}?sala=${code}`);
+  const urlDiff = new URLSearchParams(location.search).get('nivel');
+  const diff = cleanDiff(urlDiff || G.pick);
+  history.replaceState(null, '', `${location.pathname}?sala=${code}&nivel=${diff}`);
   G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false;
-  G.g = { gen: 0, turn: 0, over: false, loser: null };
+  G.g = { gen: 0, turn: 0, over: false, loser: null, diff };
   newGame(0);
   hideLobby();
   G.unsub.push(r.onPeers(ch => onRoom(ch.peers), () => { say('Se perdió la conexión con la sala'); }));
@@ -502,7 +610,7 @@ async function goOnline(raw) {
 function goLocal(g, s) {
   G.mode = 'local'; G.seat = null; G.code = '';
   G.names = { A: 'Jugador 1', B: 'Jugador 2' };
-  G.g = g || { gen: 0, turn: 0, over: false, loser: null };
+  G.g = g || { gen: 0, turn: 0, over: false, loser: null, diff: G.pick };
   newGame(G.g.gen);
   const arr = s && Sim.decode(s);
   if (arr) { sim.apply(arr); syncFromSim(); }
@@ -530,8 +638,10 @@ function statusText() {
   }
   const who = G.mode === 'local' ? nm(act) + ': ' : '';
   return [{
-    idle: `${who}${G.mode === 'local' ? 'arrastra' : 'Tu turno · arrastra'} un bloque flojo`,
+    idle: `${who}${G.mode === 'local' ? 'saca' : 'Tu turno · saca'} un bloque`,
     pull: 'Sácalo con calma…',
+    paused: 'Termina de sacar ese bloque · agárralo otra vez',
+    carry: 'Llévalo arriba: arrastra para moverlo, ▲▼ para subir o bajar, y Soltar',
     place: 'Ahora ponlo arriba · toca un lugar libre',
     settle: 'Que no se caiga…',
   }[G.act] || '', false];
@@ -549,7 +659,10 @@ function hud() {
   $('roomchip').hidden = G.mode !== 'online';
   $('code').textContent = G.code;
   $('again').hidden = !(G.g.over && (G.mode === 'local' || G.seat === 'A' || G.seat === 'B'));
-  $('tip').hidden = !(canAct() && G.act !== 'place');
+  $('tip').hidden = !(canAct() && (G.act === 'idle' || G.act === 'pull' || G.act === 'paused'));
+  $('carry').hidden = !(canAct() && G.act === 'carry');
+  const lvl = G.mode ? (isNormal() ? 'Normal' : 'Fácil') : '';
+  $('brandlvl').textContent = lvl ? '· ' + lvl : '';
 }
 
 // ---------------- bucle ----------------
@@ -565,9 +678,21 @@ function frame(now) {
         if (G.act === 'pull') {
           if (sim.fallen(G.held)) lose();
           else if (sim.isOut(G.held)) {
+            if (isNormal()) startCarry();
+            else {
+              sim.lift(G.held); G.act = 'place'; controls.enabled = false;
+              canvas.style.cursor = 'pointer'; pickSlot(); hud();
+            }
+          }
+        } else if (G.act === 'carry') {
+          if (G.lift && sim.held) setHandY(sim.held.target.y + G.lift * 3 * dt);
+          if (sim.fallen(G.held)) lose();
+        } else if (G.act === 'paused') {   // soltaste a medio sacar: el turno sigue con ese bloque
+          if (isNormal()) { if (sim.fallen(G.held)) lose(); }
+          else if (sim.isOut(G.held)) {
             sim.lift(G.held); G.act = 'place'; controls.enabled = false;
             canvas.style.cursor = 'pointer'; pickSlot(); hud();
-          }
+          } else if (sim.fallen(G.held)) lose();
         } else if (G.act === 'settle') {
           G.settleT += dt;
           if (sim.fallen()) lose();
@@ -594,7 +719,7 @@ function frame(now) {
     }
     // línea del dedo
     const h = sim.held;
-    if (h && h.point && G.act === 'pull') {
+    if (h && h.point && (G.act === 'pull' || G.act === 'carry')) {
       const f = Math.min(1, h.force || 0);
       const col = new THREE.Color().setHSL(0.36 * (1 - f), 0.95, 0.6);
       tension.material.color.copy(col); fingertip.material.color.copy(col);
@@ -602,6 +727,14 @@ function frame(now) {
       fingertip.position.set(h.target.x, h.target.y, h.target.z);
       tension.visible = fingertip.visible = true;
     } else tension.visible = fingertip.visible = false;
+    // dónde caería el bloque que llevas (modo normal)
+    if (isAuth() && G.act === 'carry' && G.held >= 0) {
+      const m = meshes[G.held];
+      downRay.set(m.position, DOWN);
+      const hb = downRay.intersectObjects(meshes.filter((_, k) => k !== G.held), false)[0];
+      dropMark.position.set(m.position.x, hb ? hb.point.y + 0.01 : 0.01, m.position.z);
+      dropMark.visible = true;
+    } else dropMark.visible = false;
     // resaltar
     const mark = isAuth() ? (G.act === 'idle' ? G.hover : G.held) : G.oppHeld;
     meshes.forEach((m, i) => {
@@ -638,6 +771,20 @@ $('create').onclick = () => {
 };
 $('lform').addEventListener('submit', e => { e.preventDefault(); goOnline($('join').value); });
 $('local').onclick = () => goLocal();
+const DHELP = {
+  facil: 'Fácil: cuando sacas el bloque, tocas dónde va y se pone solo arriba.',
+  normal: 'Normal: tú llevas el bloque arriba y lo sueltas, con física real. Si chocas la torre o lo sueltas mal, se puede caer.',
+};
+function setPick(d) {
+  G.pick = cleanDiff(d);
+  $('dfacil').setAttribute('aria-pressed', String(G.pick === 'facil'));
+  $('dnormal').setAttribute('aria-pressed', String(G.pick === 'normal'));
+  $('dhelp').textContent = DHELP[G.pick];
+  try { localStorage.setItem('derrumbe-nivel', G.pick); } catch {}
+}
+$('dfacil').onclick = () => setPick('facil');
+$('dnormal').onclick = () => setPick('normal');
+{ let d = 'facil'; try { d = localStorage.getItem('derrumbe-nivel') || d; } catch {} setPick(d); }
 
 // ---------------- sala en línea: conexión directa entre los dos navegadores (PeerJS) ----------------
 // Imita lo que el juego necesita de una sala: presencia de cada jugador, lista de participantes y estado de conexión.
