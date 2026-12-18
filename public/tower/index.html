@@ -42,6 +42,10 @@ header>*{pointer-events:auto}
 #pb{color:var(--b)}#pb i{background:var(--b)}
 .chip b{color:var(--ink);font-weight:600;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip small{color:var(--mute);font-size:13px}
+.chip .score{font-style:normal;font-weight:700;font-size:15px;min-width:26px;height:26px;border-radius:13px;display:grid;place-items:center;padding:0 7px;background:rgba(255,255,255,.12);color:var(--ink);margin-left:-2px}
+.chip .score[hidden]{display:none}
+.chip .score.bump{animation:bump .6s ease-out}
+@keyframes bump{0%{transform:scale(1)}35%{transform:scale(1.45);background:currentColor;color:#04120d}100%{transform:scale(1)}}
 #roomchip{gap:6px}
 .chip.edit{cursor:pointer}
 .chip.edit:hover b{text-decoration:underline dotted}
@@ -52,8 +56,8 @@ header>*{pointer-events:auto}
 </style>
 <header>
   <span class="brand">Derrumbe <small id="brandlvl" style="font-size:15px;color:var(--mute);text-shadow:none;font-weight:500"></small></span>
-  <span class="pill chip" id="pa"><i></i><b id="na">Jugador 1</b><small id="ta"></small></span>
-  <span class="pill chip" id="pb"><i></i><b id="nb">Jugador 2</b><small id="tb"></small></span>
+  <span class="pill chip" id="pa"><i></i><b id="na">Jugador 1</b><small id="ta"></small><em class="score" id="sa" hidden aria-label="Partidas ganadas">0</em></span>
+  <span class="pill chip" id="pb"><i></i><b id="nb">Jugador 2</b><small id="tb"></small><em class="score" id="sb" hidden aria-label="Partidas ganadas">0</em></span>
   <span class="pill" id="roomchip" hidden>Sala <code id="code"></code><button id="copy" type="button">Invitar</button></span>
 </header>
 
@@ -272,7 +276,7 @@ resize();
 // ---------------- estado ----------------
 const G = {
   mode: null, seat: null, since: 0, code: '', room: null, r: null, unsub: [],
-  g: { gen: 0, turn: 0, over: false, loser: null },
+  g: { gen: 0, turn: 0, over: false, loser: null, score: { A: 0, B: 0 } },
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
@@ -280,6 +284,8 @@ const G = {
 };
 let sim = null, meshes = [];
 
+const okScore = v => (Number.isInteger(v) && v >= 0 && v < 10000 ? v : 0);
+const scoreOf = g => ({ A: okScore(g && g.score && g.score.A), B: okScore(g && g.score && g.score.B) });
 const isNormal = () => G.g.diff === 'normal';
 const cleanDiff = d => (d === 'normal' ? 'normal' : 'facil');
 const starter = gen => (gen % 2 ? 'B' : 'A');
@@ -337,7 +343,8 @@ function encodeMeshes() {   // lo que ve el que juega, incluido el bloque que ll
 // ---------------- jugadas ----------------
 function lose() {
   sim.release();
-  G.g = { ...G.g, over: true, loser: activeSeat() };
+  const loser = activeSeat(), sc = scoreOf(G.g);
+  G.g = { ...G.g, over: true, loser, score: { ...sc, [other(loser)]: sc[other(loser)] + 1 } };
   G.ptr = null; G.act = 'over'; G.pressing = false; G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   publish(true); hud();
@@ -592,7 +599,7 @@ for (const e of REACTS) {
 $('left').onclick = () => { G.spin += Math.PI / 4; };
 $('right').onclick = () => { G.spin -= Math.PI / 4; };
 $('again').onclick = () => {
-  G.g = { gen: G.g.gen + 1, turn: 0, over: false, loser: null, diff: cleanDiff(G.g.diff) };
+  G.g = { gen: G.g.gen + 1, turn: 0, over: false, loser: null, diff: cleanDiff(G.g.diff), score: scoreOf(G.g) };   // la revancha conserva el marcador
   newGame(G.g.gen); publish(true); hud();
 };
 const roomLink = () => `${location.origin}${location.pathname}?sala=${G.code}&nivel=${cleanDiff(G.g.diff)}`;
@@ -618,7 +625,7 @@ const cleanG = x => {
   if (!x || typeof x !== 'object') return null;
   const ok = Number.isInteger(x.gen) && x.gen >= 0 && x.gen < 1e6 && Number.isInteger(x.turn) && x.turn >= 0 && x.turn < 1e5 &&
     typeof x.over === 'boolean' && (x.loser === null || x.loser === 'A' || x.loser === 'B');
-  return ok ? { gen: x.gen, turn: x.turn, over: x.over, loser: x.loser, diff: cleanDiff(x.diff) } : null;
+  return ok ? { gen: x.gen, turn: x.turn, over: x.over, loser: x.loser, diff: cleanDiff(x.diff), score: scoreOf(x) } : null;
 };
 const newer = (a, b) => a.gen > b.gen || (a.gen === b.gen && (a.turn > b.turn || (a.turn === b.turn && a.over && !b.over)));
 const same = (a, b) => a && a.gen === b.gen && a.turn === b.turn && a.over === b.over;
@@ -717,7 +724,7 @@ async function goOnline(raw) {
   const diff = cleanDiff(urlDiff || G.pick);
   history.replaceState(null, '', `${location.pathname}?sala=${code}&nivel=${diff}`);
   G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false;
-  G.g = { gen: 0, turn: 0, over: false, loser: null, diff };
+  G.g = { gen: 0, turn: 0, over: false, loser: null, diff, score: { A: 0, B: 0 } };
   newGame(0);
   hideLobby();
   G.unsub.push(r.onPeers(ch => onRoom(ch.peers), () => { say('Se perdió la conexión con la sala'); }));
@@ -730,7 +737,7 @@ function goLocal(g, s) {
   G.mode = 'local'; G.seat = null; G.code = '';
   G.names = { A: G.myName || 'Jugador 1', B: 'Jugador 2' };
   try { const n = JSON.parse(localStorage.getItem('derrumbe-local-names') || 'null'); if (n) G.names = { A: cleanName(n.A) || G.names.A, B: cleanName(n.B) || G.names.B }; } catch {}
-  G.g = g || { gen: 0, turn: 0, over: false, loser: null, diff: G.pick };
+  G.g = g || { gen: 0, turn: 0, over: false, loser: null, diff: G.pick, score: { A: 0, B: 0 } };
   newGame(G.g.gen);
   const arr = s && Sim.decode(s);
   if (arr) { sim.apply(arr); syncFromSim(); }
@@ -742,6 +749,11 @@ const lmsg = t => { $('lmsg').textContent = t; };
 function showLobby() { $('lobby').hidden = false; lmsg(''); hud(); }
 function hideLobby() { $('lobby').hidden = true; }
 
+function tally() {   // «· van 2 a 1» al final de una partida
+  const sc = scoreOf(G.g);
+  return ` · van ${sc.A} a ${sc.B}`;
+}
+let shownScore = null;
 function statusText() {
   if (!sim) return ['Cargando la torre…', false];
   if (G.flashT > 0) return [G.flash, true];
@@ -749,12 +761,12 @@ function statusText() {
   if (G.mode === 'online') {
     if (!G.seatReady || !G.seat) return ['Entrando a la sala…', false];
     if (G.connected === false) return ['Reconectando…', true];
-    if (G.seat === 'S') return [G.g.over ? `Se cayó la torre en el turno de ${nm(G.g.loser)}` : `Estás mirando · turno de ${nm(act)}`, false];
+    if (G.seat === 'S') return [G.g.over ? `Se cayó la torre en el turno de ${nm(G.g.loser)}${tally()}` : `Estás mirando · turno de ${nm(act)}`, false];
     if (!G.opp) return [`Esperando a tu rival · tócale «Invitar» y mándale el enlace (sala ${G.code})`, false];
-    if (G.g.over) return G.g.loser === G.seat ? ['Se te cayó la torre. Ganó ' + nm(other(G.seat)), true] : ['¡Ganaste! A ' + nm(G.g.loser) + ' se le cayó la torre', false];
+    if (G.g.over) return G.g.loser === G.seat ? ['Se te cayó la torre. Ganó ' + nm(other(G.seat)) + tally(), true] : ['¡Ganaste! A ' + nm(G.g.loser) + ' se le cayó la torre' + tally(), false];
     if (!isAuth()) return [`Turno de ${nm(act)}…`, false];
   } else if (G.g.over) {
-    return [`¡Se cayó! Ganó ${nm(other(G.g.loser))}`, false];
+    return [`¡Se cayó! Ganó ${nm(other(G.g.loser))}${tally()}`, false];
   }
   const who = G.mode === 'local' ? nm(act) + ': ' : '';
   return [{
@@ -790,6 +802,17 @@ function hud() {
   $('tip').hidden = !(canAct() && (G.act === 'idle' || G.act === 'pull' || G.act === 'paused'));
   $('carry').hidden = !(canAct() && G.act === 'carry');
   $('reacts').hidden = !G.mode;
+  const sc = scoreOf(G.g), any = !!G.mode && sim;
+  for (const seat of ['A', 'B']) {
+    const el = $(seat === 'A' ? 'sa' : 'sb');
+    el.hidden = !any;
+    if (el.textContent !== String(sc[seat])) {
+      el.textContent = sc[seat];
+      el.setAttribute('aria-label', `${sc[seat]} ${sc[seat] === 1 ? 'partida ganada' : 'partidas ganadas'}`);
+      if (shownScore && sc[seat] > shownScore[seat]) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+    }
+  }
+  shownScore = any ? sc : null;
   const lvl = G.mode ? (isNormal() ? 'Normal' : 'Fácil') : '';
   $('brandlvl').textContent = lvl ? '· ' + lvl : '';
 }
