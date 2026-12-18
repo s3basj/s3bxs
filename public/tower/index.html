@@ -72,7 +72,7 @@ header>*{pointer-events:auto}
 </style>
 <div id="hud">
   <div id="msg">Cargando la torre…</div>
-  <div id="tip">Mueve la mano despacio para tener pulso; rápido jala más fuerte pero tiembla. Si la línea se pone roja estás jalando duro y puedes arrastrar la torre.</div>
+  <div id="tip">Mueve la mano despacio para tener pulso; rápido jala más fuerte pero tiembla. Si la línea se pone roja estás jalando duro y puedes arrastrar la torre. Gira la vista con clic derecho (en el celular, con dos dedos).</div>
   <div class="row" id="carry" hidden>
     <button class="ghost" id="upb" type="button" aria-label="Subir el bloque">▲ Subir</button>
     <button class="ghost" id="downb" type="button" aria-label="Bajar el bloque">▼ Bajar</button>
@@ -175,6 +175,9 @@ controls.enablePan = false;
 controls.minDistance = 8;
 controls.maxDistance = 38;
 controls.maxPolarAngle = Math.PI * 0.48;
+// clic izquierdo / un dedo: solo los bloques. Clic derecho / dos dedos: girar la vista. Rueda / pellizco: zoom
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
 
 scene.add(new THREE.HemisphereLight('#fff4e0', '#123d2c', 0.9));
 const sun = new THREE.DirectionalLight('#fff0d8', 2.4);
@@ -257,7 +260,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, ptr: null, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -281,7 +284,7 @@ function newGame(gen) {
     return m;
   });
   G.act = G.g.over ? 'over' : 'idle';
-  G.held = -1; G.targets = null; G.lastS = null; G.slot = null;
+  G.ptr = null; G.held = -1; G.targets = null; G.lastS = null; G.slot = null;
   syncFromSim(true);
 }
 
@@ -319,7 +322,7 @@ function encodeMeshes() {   // lo que ve el que juega, incluido el bloque que ll
 function lose() {
   sim.release();
   G.g = { ...G.g, over: true, loser: activeSeat() };
-  G.act = 'over'; G.pressing = false; G.lift = 0; G.dragOff = null; dropMark.visible = false;
+  G.ptr = null; G.act = 'over'; G.pressing = false; G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   publish(true); hud();
 }
@@ -331,7 +334,7 @@ function letGo() {   // modo normal: soltar el bloque que llevas
   hud();
 }
 function startCarry() {   // modo normal: el bloque salió y sigue en tu mano, con física
-  G.act = 'carry'; controls.enabled = false;
+  G.act = 'carry';
   const t = sim.held.target;
   G.dragOff = { on: true };   // si sigues presionando, el arrastre continúa
   dragPlane.set(new THREE.Vector3(0, 1, 0), -t.y);
@@ -345,7 +348,7 @@ function setHandY(y) {
 function endTurn() {
   sim.recordRest();
   G.lastS = encodeMeshes();   // el estado final viaja con el cambio de turno
-  G.held = -1; G.slot = null; G.act = 'idle';
+  G.ptr = null; G.held = -1; G.slot = null; G.act = 'idle';
   G.g = { ...G.g, turn: G.g.turn + 1 };
   G.targets = null;
   publish(true); hud();
@@ -372,7 +375,7 @@ function drop() {
 
 // ---------------- puntero ----------------
 function startPull(i, h, e) {
-  controls.enabled = false;
+  G.ptr = e.pointerId;
   G.held = i; G.act = 'pull';
   dragPlane.set(new THREE.Vector3(0, 1, 0), -h.point.y);
   sim.grab(i, h.point);
@@ -389,8 +392,13 @@ function aim(e) {
 }
 function say(t) { G.flash = t; G.flashT = 2.2; hud(); }
 
+const touches = new Set();   // dedos en la pantalla: con dos, la cámara manda y el bloque se queda quieto
+stage.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') touches.add(e.pointerId); }, true);
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => touches.delete(e.pointerId), true);
+const mine = e => G.ptr == null || e.pointerId === G.ptr;
 stage.addEventListener('pointerdown', e => {
   if (!canAct() || e.button > 0) return;
+  if (touches.size > 1) return;
   aim(e);
   if (G.act === 'idle') {
     const h = ray.intersectObjects(meshes, false)[0];
@@ -409,9 +417,10 @@ stage.addEventListener('pointerdown', e => {
     if (h) startPull(G.held, h, e);
     else if (hits.length) say('Primero termina de sacar el bloque que empezaste');
   } else if (G.act === 'place') {
-    G.pressing = true; pickSlot();
+    G.pressing = true; G.ptr = e.pointerId; pickSlot();
   } else if (G.act === 'carry') {
     // arrastrar desde cualquier parte mueve el bloque (relativo a la cámara, sin saltos)
+    G.ptr = e.pointerId;
     G.dragOff = { sx: e.clientX, sy: e.clientY, on: true };
     canvas.setPointerCapture?.(e.pointerId);
     e.preventDefault();
@@ -420,6 +429,10 @@ stage.addEventListener('pointerdown', e => {
 
 addEventListener('pointermove', e => {
   if (!sim) return;
+  if ((G.act === 'pull' || G.act === 'carry' || G.act === 'place') && (!mine(e) || touches.size > 1)) {
+    if (G.act === 'carry' && G.dragOff) { G.dragOff.sx = undefined; }   // al volver a un dedo, sin saltos
+    return;
+  }
   aim(e);
   if (G.act === 'pull') {
     if (ray.ray.intersectPlane(dragPlane, hit)) sim.moveHand(hit);
@@ -445,9 +458,11 @@ addEventListener('pointermove', e => {
     canvas.style.cursor = over ? 'grab' : '';
   }
 });
-function up() {
+function up(e) {
+  if (!mine(e)) return;
+  G.ptr = null;
   if (G.act === 'pull') {
-    sim.release(); controls.enabled = true;
+    sim.release();
     // si apenas lo tocaste (no se movió), puedes elegir otro; si ya lo empezaste a sacar, tienes que terminarlo
     const p = sim.pos(G.held), f = G.grabFrom;
     if (f && Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) < 0.2) { G.act = 'idle'; G.held = -1; }
@@ -578,7 +593,7 @@ function adopt(pg, s) {
   if (genChanged) newGame(pg.gen);
   const arr = Sim.decode(s);
   if (arr) { sim.apply(arr); G.targets = arr; lerpToTargets(0, true); G.lastS = s; }
-  G.act = G.g.over ? 'over' : 'idle'; G.held = -1; G.slot = null; G.pressing = false;
+  G.ptr = null; G.act = G.g.over ? 'over' : 'idle'; G.held = -1; G.slot = null; G.pressing = false;
   G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   ghosts.forEach(g => { g.visible = false; });
@@ -686,8 +701,8 @@ function statusText() {
     idle: `${who}${G.mode === 'local' ? 'saca' : 'Tu turno · saca'} un bloque`,
     pull: 'Sácalo con calma…',
     paused: 'Termina de sacar ese bloque · agárralo otra vez',
-    carry: 'Llévalo arriba: arrastra para moverlo, ▲▼ para subir o bajar, y Soltar',
-    place: 'Ahora ponlo arriba · toca un lugar libre',
+    carry: 'Llévalo arriba: arrastra para moverlo, ▲▼ para subir o bajar, y Soltar · clic derecho gira la vista',
+    place: 'Ahora ponlo arriba · toca un lugar libre · clic derecho gira la vista',
     settle: 'Que no se caiga…',
   }[G.act] || '', false];
 }
@@ -733,7 +748,7 @@ function frame(now) {
           else if (sim.isOut(G.held)) {
             if (isNormal()) startCarry();
             else {
-              sim.lift(G.held); G.act = 'place'; controls.enabled = false;
+              sim.lift(G.held); G.act = 'place';
               canvas.style.cursor = 'pointer'; pickSlot(); hud();
             }
           }
@@ -743,7 +758,7 @@ function frame(now) {
         } else if (G.act === 'paused') {   // soltaste a medio sacar: el turno sigue con ese bloque
           if (isNormal()) { if (sim.fallen(G.held)) lose(); }
           else if (sim.isOut(G.held)) {
-            sim.lift(G.held); G.act = 'place'; controls.enabled = false;
+            sim.lift(G.held); G.act = 'place';
             canvas.style.cursor = 'pointer'; pickSlot(); hud();
           } else if (sim.fallen(G.held)) lose();
         } else if (G.act === 'settle') {
