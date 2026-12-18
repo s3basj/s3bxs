@@ -77,16 +77,18 @@ header>*{pointer-events:auto}
 <style>
 #reacts{position:fixed;right:max(10px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:6}
 #reacts[hidden]{display:none}
-#reacts button,.float span{font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
+#reacts button,.float .em{font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
 #reacts button{width:48px;height:48px;min-height:0;padding:0;border-radius:50%;background:var(--panel);backdrop-filter:blur(8px);font-size:26px;line-height:1;transition:transform .12s}
 #reacts button:active{transform:scale(.88)}
 #reacts button:hover{background:rgba(255,255,255,.16)}
 #floats{position:fixed;inset:0;pointer-events:none;z-index:7;overflow:hidden}
 .float{position:absolute;display:flex;flex-direction:column;align-items:center;animation:rise 2.4s ease-out forwards}
-.float span{font-size:54px;line-height:1;filter:drop-shadow(0 3px 6px rgba(0,0,0,.35))}
+.float .em{font-size:54px;line-height:1;filter:drop-shadow(0 3px 6px rgba(0,0,0,.35))}
+.float img.em{width:60px;height:60px}
+#reacts button img{width:32px;height:32px;display:block;margin:auto;pointer-events:none}
 .float small{margin-top:2px;background:var(--panel);border-radius:10px;padding:2px 8px;font-size:13px;font-weight:600;white-space:nowrap}
 @keyframes rise{0%{transform:translateY(0) scale(.5);opacity:0}12%{transform:translateY(-20px) scale(1.15);opacity:1}70%{opacity:1}100%{transform:translateY(-260px) scale(1);opacity:0}}
-@media (max-width:520px){#reacts button{width:42px;height:42px;font-size:22px}#reacts{gap:6px}}
+@media (max-width:520px){#reacts button{width:42px;height:42px;font-size:22px}#reacts button img{width:28px;height:28px}#reacts{gap:6px}}
 </style>
 <div id="reacts" hidden aria-label="Reacciones"></div>
 <div id="floats" aria-live="polite"></div>
@@ -168,7 +170,7 @@ header>*{pointer-events:auto}
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Sim, ready, N } from '/tower/physics.js';
+import { Sim, ready, N, rotate } from '/tower/physics.js';
 
 const $ = id => document.getElementById(id);
 const other = s => (s === 'A' ? 'B' : 'A');
@@ -256,6 +258,32 @@ const woods = [0, 1, 2, 3].map(woodTexture);
 const ghostMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.22, depthWrite: false });
 const dropMark = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.3, 32), new THREE.MeshBasicMaterial({ color: '#ffe2b8', transparent: true, opacity: 0.8, depthTest: false }));
 dropMark.rotation.x = -Math.PI / 2; dropMark.visible = false; dropMark.renderOrder = 2; scene.add(dropMark);
+// cursor del rival: un punto de su color con su nombre, siempre encima de todo y del mismo tamaño en pantalla
+function cursorSprite(seat) {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true }));
+  sp.center.set(0.5, 1 - 30 / 128); sp.scale.set(0.2, 0.1, 1); sp.renderOrder = 10; sp.visible = false;
+  sp.userData = { cv, tex, name: null, seat };
+  scene.add(sp);
+  return sp;
+}
+function paintCursor(sp, name) {
+  if (sp.userData.name === name) return;
+  sp.userData.name = name;
+  const { cv, tex, seat } = sp.userData, x = cv.getContext('2d');
+  const col = getComputedStyle(document.documentElement).getPropertyValue(seat === 'A' ? '--a' : '--b').trim() || '#fff';
+  x.clearRect(0, 0, 256, 128);
+  x.beginPath(); x.arc(128, 30, 22, 0, Math.PI * 2); x.fillStyle = col + '55'; x.fill();
+  x.beginPath(); x.arc(128, 30, 12, 0, Math.PI * 2); x.fillStyle = col; x.fill();
+  x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke();
+  x.font = '600 26px Fredoka, system-ui, sans-serif'; x.textAlign = 'center';
+  const w = Math.min(240, x.measureText(name).width + 22);
+  x.fillStyle = 'rgba(4,18,13,.78)'; x.beginPath(); x.roundRect(128 - w / 2, 62, w, 38, 19); x.fill();
+  x.fillStyle = col; x.fillText(name, 128, 90, 220);
+  tex.needsUpdate = true;
+}
+const cursorMarks = { A: cursorSprite('A'), B: cursorSprite('B') };
 const ghosts = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ghostMat); m.visible = false; scene.add(m); return m; });
 const tension = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({ color: '#7dffb0' }));
@@ -280,7 +308,7 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, ptr: null, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -397,6 +425,15 @@ function drop() {
 }
 
 // ---------------- puntero ----------------
+const TOUCH_LOCK = 0.08;   // lo que debe correrse cualquier punta del bloque para que ya no puedas cambiarlo
+function blockEnds(i) {   // las dos puntas del bloque: detectan si se corrió o si se giró
+  const p = sim.pos(i), q = sim.rot(i), h = sim.blocks[i].half.x, d = rotate(q, { x: h, y: 0, z: 0 });
+  return [{ x: p.x + d.x, y: p.y + d.y, z: p.z + d.z }, { x: p.x - d.x, y: p.y - d.y, z: p.z - d.z }];
+}
+function movedBy(i, from) {
+  const now = blockEnds(i);
+  return Math.max(...now.map((e, k) => Math.hypot(e.x - from[k].x, e.y - from[k].y, e.z - from[k].z)));
+}
 function startPull(i, h, e) {
   G.ptr = e.pointerId;
   G.held = i; G.act = 'pull';
@@ -431,7 +468,7 @@ stage.addEventListener('pointerdown', e => {
       say(sim.onTower(i) ? 'Los dos pisos de arriba no se tocan' : 'Ese bloque ya no está en la torre');
       return;
     }
-    const p = sim.pos(i); G.grabFrom = { x: p.x, y: p.y, z: p.z };
+    G.grabFrom = blockEnds(i);
     startPull(i, h, e);
   } else if (G.act === 'paused') {
     // el bloque empezado sigue siendo tuyo: se puede volver a agarrar aunque ya esté medio afuera
@@ -450,6 +487,24 @@ stage.addEventListener('pointerdown', e => {
   }
 }, true);
 
+const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), curHit = new THREE.Vector3(), curRay = new THREE.Raycaster();
+function trackCursor(e) {   // a dónde apuntas, en la torre o en la mesa (igual para los dos aunque miren distinto)
+  if (G.mode !== 'online' || !sim || !(G.seat === 'A' || G.seat === 'B')) return;
+  let pt = null;
+  if (sim.held && sim.held.target && (G.act === 'pull' || G.act === 'carry')) pt = sim.held.target;
+  else if (e && e.target === canvas) {
+    const r = canvas.getBoundingClientRect();
+    curRay.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const h = curRay.intersectObjects(meshes, false)[0];
+    if (h) pt = h.point;
+    else if (curRay.ray.intersectPlane(tablePlane, curHit) && Math.hypot(curHit.x, curHit.z) < 14) pt = curHit;
+  }
+  const c = pt ? [+pt.x.toFixed(2), +pt.y.toFixed(2), +pt.z.toFixed(2)] : null;
+  if (JSON.stringify(c) === JSON.stringify(G.cur)) return;
+  G.cur = c; publish(false);
+}
+addEventListener('pointermove', trackCursor);
+stage.addEventListener('pointerleave', () => { if (G.cur) { G.cur = null; publish(false); } });
 addEventListener('pointermove', e => {
   if (!sim) return;
   if ((G.act === 'pull' || G.act === 'carry' || G.act === 'place') && (!mine(e) || touches.size > 1)) {
@@ -487,8 +542,8 @@ function up(e) {
   if (G.act === 'pull') {
     sim.release();
     // si apenas lo tocaste (no se movió), puedes elegir otro; si ya lo empezaste a sacar, tienes que terminarlo
-    const p = sim.pos(G.held), f = G.grabFrom;
-    if (f && Math.hypot(p.x - f.x, p.y - f.y, p.z - f.z) < 0.2) { G.act = 'idle'; G.held = -1; }
+    // como en la mesa: si el bloque ya se corrió o se giró (≈2 mm de un bloque de verdad), es tuyo y hay que sacarlo
+    if (G.grabFrom && movedBy(G.held, G.grabFrom) < TOUCH_LOCK) { G.act = 'idle'; G.held = -1; say('Ni lo moviste: puedes elegir otro'); }
     else G.act = 'paused';
     hud();
   } else if (G.act === 'place' && G.pressing) {
@@ -567,13 +622,21 @@ for (const seat of ['A', 'B']) {
 // ---------------- reacciones ----------------
 const REACTS = ['😂', '😮', '😱', '👏', '😅', '🔥'];
 const REACT_NAMES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'por poco', '🔥': 'fuego' };
+// En iPhone, iPad y Mac se usan los emojis del sistema (los de Apple). En los demás, Fluent 3D de Microsoft (MIT), del mismo estilo.
+const REACT_FILES = { '😂': 'risa', '😮': 'asombro', '😱': 'susto', '👏': 'aplausos', '😅': 'porpoco', '🔥': 'fuego' };
+const APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+function emojiEl(e) {
+  if (APPLE) { const sp = document.createElement('span'); sp.textContent = e; return sp; }
+  const im = new Image(); im.src = `/tower/emoji/${REACT_FILES[e]}.png`; im.alt = e; im.draggable = false; im.decoding = 'async';
+  return im;
+}
 function showReact(e, who, seat) {
   const f = document.createElement('div');
   f.className = 'float';
   const mineSide = !who;   // las tuyas salen junto a los botones; las del otro, un poco más a la izquierda
   f.style.right = (mineSide ? 64 + Math.random() * 40 : 120 + Math.random() * 90) + 'px';
   f.style.top = (48 + Math.random() * 18) + '%';
-  const em = document.createElement('span'); em.textContent = e; f.append(em);
+  const em = emojiEl(e); em.classList.add('em'); f.append(em);
   if (who) {
     const n = document.createElement('small'); n.textContent = who;
     n.style.color = seat === 'A' ? 'var(--a)' : seat === 'B' ? 'var(--b)' : 'var(--ink)';
@@ -584,7 +647,7 @@ function showReact(e, who, seat) {
 }
 for (const e of REACTS) {
   const b = document.createElement('button');
-  b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', 'Reaccionar: ' + REACT_NAMES[e]); b.title = REACT_NAMES[e];
+  b.type = 'button'; b.append(emojiEl(e)); b.setAttribute('aria-label', 'Reaccionar: ' + REACT_NAMES[e]); b.title = REACT_NAMES[e];
   b.onclick = () => {
     const now = performance.now();
     if (now - G.rxAt < 350) return;   // sin spam
@@ -634,10 +697,13 @@ const cleanName = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]
 function publish(force) {
   if (G.mode !== 'online' || !G.r || !sim) return;
   const now = performance.now();
-  if (!force && now - G.pubAt < 90) return;
+  if (!force && now - G.pubAt < 90) {   // muy seguido: se manda un poco después para no perder el último dato
+    if (!G.pubLater) G.pubLater = setTimeout(() => { G.pubLater = 0; publish(false); }, 90 - (now - G.pubAt));
+    return;
+  }
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
-    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx };
+    h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur };
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
@@ -675,6 +741,13 @@ function onRoom(peers) {
   if (G.mode !== 'online') return;
   if (G.seatReady) resolveSeat(peers);
   const players = peers.filter(p => !p.sameTab && p.kind === 'viewer' && (p.presence?.seat === 'A' || p.presence?.seat === 'B'));
+  // cursores de los demás jugadores
+  for (const p of players) {
+    const c = p.presence.c, seat = p.presence.seat;
+    const ok = Array.isArray(c) && c.length === 3 && c.every(v => typeof v === 'number' && isFinite(v)) &&
+      Math.abs(c[0]) < 30 && Math.abs(c[2]) < 30 && c[1] > -2 && c[1] < 40;
+    G.curs[seat] = ok ? { p: c, at: performance.now(), name: cleanName(p.presence.name) || G.names[seat] } : null;
+  }
   // reacciones de los demás (también de quien está mirando)
   for (const p of peers) {
     if (p.sameTab) continue;
@@ -865,6 +938,7 @@ function frame(now) {
         });
         for (let j = G.slots.length; j < 3; j++) ghosts[j].visible = false;
       }
+      if (G.mode === 'online' && (G.act === 'pull' || G.act === 'carry')) trackCursor(null);   // la mano se mueve aunque el mouse no
       if (G.mode === 'online' && (G.act !== 'idle' || sim.awake() || G.g.over)) publish(false);
     } else {
       lerpToTargets(dt, false);
@@ -879,6 +953,16 @@ function frame(now) {
       fingertip.position.set(h.target.x, h.target.y, h.target.z);
       tension.visible = fingertip.visible = true;
     } else tension.visible = fingertip.visible = false;
+    // cursor del rival
+    for (const seat of ['A', 'B']) {
+      const sp = cursorMarks[seat], c = G.curs[seat];
+      const show = G.mode === 'online' && seat !== G.seat && c && performance.now() - c.at < 6000;
+      if (!show) { sp.visible = false; continue; }
+      paintCursor(sp, c.name);
+      tmp.set(c.p[0], c.p[1], c.p[2]);
+      if (!sp.visible) sp.position.copy(tmp); else sp.position.lerp(tmp, 1 - Math.exp(-dt * 14));
+      sp.visible = true;
+    }
     // dónde caería el bloque que llevas (modo normal)
     if (isAuth() && G.act === 'carry' && G.held >= 0) {
       const m = meshes[G.held];
