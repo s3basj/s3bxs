@@ -8,7 +8,7 @@ const socialLinks = [
   { icon: Instagram, href: 'https://instagram.com/s3basj', label: 'Instagram' },
 ];
 
-const roles = ['Civil Engineer', 'UX/IX Designer', 'Full Stack Developer'];
+const roles = ['Civil Engineer', 'UX/UI Designer', 'Full Stack Developer'];
 
 export default function ComingSoon() {
   return (

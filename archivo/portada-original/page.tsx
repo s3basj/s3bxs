@@ -41,7 +41,7 @@ export default function ComingSoon() {
         <div className="flex flex-wrap justify-center gap-2 md:gap-3 text-base md:text-lg lg:text-xl text-[#343537]/70 font-medium">
           <span>Civil Engineer</span>
           <span className="text-cyan-500">|</span>
-          <span>UX/IX Designer</span>
+          <span>UX/UI Designer</span>
           <span className="text-cyan-500">|</span>
           <span>Full Stack Developer</span>
         </div>

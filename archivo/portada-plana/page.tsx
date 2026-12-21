@@ -9,7 +9,7 @@ const socialLinks = [
   { icon: Instagram, href: 'https://instagram.com/s3basj', label: 'Instagram' },
 ];
 
-const roles = ['Ingeniero Civil', 'Diseñador UX/IX', 'Desarrollador Full Stack'];
+const roles = ['Ingeniero Civil', 'Diseñador UX/UI', 'Desarrollador Full Stack'];
 
 function Tape({ reverse = false, className = '' }: { reverse?: boolean; className?: string }) {
   const items = Array.from({ length: 8 });

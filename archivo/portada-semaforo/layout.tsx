@@ -9,7 +9,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: "Sebastián Jaramillo | Full Stack Developer",
-  description: "Sebastián Jaramillo - Civil Engineer, UX/IX Designer & Full Stack Developer. Portafolio en construcción.",
+  description: "Sebastián Jaramillo - Civil Engineer, UX/UI Designer & Full Stack Developer. Portafolio en construcción.",
   keywords: ["Sebastián Jaramillo", "Full Stack Developer", "UX Designer", "Web Developer", "Civil Engineer", "Colombia"],
   authors: [{ name: "Sebastián Jaramillo" }],
   creator: "Sebastián Jaramillo",
@@ -18,13 +18,13 @@ export const metadata: Metadata = {
     locale: "es_CO",
     url: "https://s3bxs.com",
     title: "Sebastián Jaramillo | Full Stack Developer",
-    description: "Civil Engineer, UX/IX Designer & Full Stack Developer",
+    description: "Civil Engineer, UX/UI Designer & Full Stack Developer",
     siteName: "Sebastián Jaramillo Portfolio",
   },
   twitter: {
     card: "summary_large_image",
     title: "Sebastián Jaramillo | Full Stack Developer",
-    description: "Civil Engineer, UX/IX Designer & Full Stack Developer",
+    description: "Civil Engineer, UX/UI Designer & Full Stack Developer",
   },
   robots: {
     index: true,

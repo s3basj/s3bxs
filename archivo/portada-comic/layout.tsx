@@ -21,7 +21,7 @@ const pixel = Silkscreen({
 
 export const metadata: Metadata = {
   title: "Sebastián Jaramillo | Desarrollador Full Stack",
-  description: "Sebastián Jaramillo - Ingeniero Civil, Diseñador UX/IX y Desarrollador Full Stack. Portafolio en construcción.",
+  description: "Sebastián Jaramillo - Ingeniero Civil, Diseñador UX/UI y Desarrollador Full Stack. Portafolio en construcción.",
   keywords: ["Sebastián Jaramillo", "Full Stack Developer", "UX Designer", "Web Developer", "Civil Engineer", "Colombia"],
   authors: [{ name: "Sebastián Jaramillo" }],
   creator: "Sebastián Jaramillo",
@@ -30,13 +30,13 @@ export const metadata: Metadata = {
     locale: "es_CO",
     url: "https://s3bxs.com",
     title: "Sebastián Jaramillo | Desarrollador Full Stack",
-    description: "Ingeniero Civil, Diseñador UX/IX y Desarrollador Full Stack",
+    description: "Ingeniero Civil, Diseñador UX/UI y Desarrollador Full Stack",
     siteName: "Sebastián Jaramillo Portfolio",
   },
   twitter: {
     card: "summary_large_image",
     title: "Sebastián Jaramillo | Desarrollador Full Stack",
-    description: "Ingeniero Civil, Diseñador UX/IX y Desarrollador Full Stack",
+    description: "Ingeniero Civil, Diseñador UX/UI y Desarrollador Full Stack",
   },
   robots: {
     index: true,

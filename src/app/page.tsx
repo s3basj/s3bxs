@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Image from 'next/image';
 import { Github, Linkedin, Instagram, MapPin, Wallet } from 'lucide-react';
 import Reveal from './components/Reveal';
@@ -9,7 +10,12 @@ const socialLinks = [
   { icon: Instagram, href: 'https://instagram.com/s3basj', label: 'Instagram' },
 ];
 
-const roles = ['Ingeniero Civil', 'Diseñador UX/IX', 'Desarrollador Full Stack'];
+const roles = ['Ingeniero Civil', 'Diseñador UX/UI', 'Desarrollador Full Stack'];
+
+// El canonical se define por página (no en el layout) para que no se herede.
+export const metadata: Metadata = {
+  alternates: { canonical: '/' },
+};
 
 export default function Home() {
   return (
@@ -17,10 +23,10 @@ export default function Home() {
       <header className="reveal relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between rounded-full border border-[#343537]/10 bg-white/60 px-5 py-2.5 backdrop-blur">
         <span className="font-pixel text-sm tracking-wider">S3BXS</span>
         <div className="flex items-center gap-4 md:gap-6">
-          <SkyClock className="font-pixel hidden text-[11px] text-[#343537]/50 sm:inline md:text-xs" />
+          <SkyClock className="font-pixel hidden text-[11px] text-[#343537]/75 sm:inline md:text-xs" />
           <a
             href="https://finance.s3bxs.com"
-            className="font-pixel group flex items-center gap-1.5 rounded-full border border-[#343537]/15 py-1 pr-2.5 pl-2 text-[11px] text-[#343537]/70 transition hover:border-[#00a9cc]/60 hover:text-[#00a9cc] focus-visible:ring-2 focus-visible:ring-[#00d4ff] focus-visible:outline-none md:text-xs"
+            className="font-pixel group flex items-center gap-1.5 rounded-full border border-[#343537]/15 py-1 pr-2.5 pl-2 text-[11px] text-[#343537]/70 transition hover:border-[#00d4ff] hover:text-[#00708a] focus-visible:ring-2 focus-visible:ring-[#00d4ff] focus-visible:outline-none md:text-xs"
           >
             <Wallet className="h-3.5 w-3.5 transition-transform group-hover:-rotate-6" aria-hidden />
             Finanzas
@@ -32,9 +38,9 @@ export default function Home() {
         <div className="mx-auto grid w-full max-w-7xl items-end gap-6 md:grid-cols-[1.2fr_1fr]">
           <div className="self-center pb-6 text-center md:pb-24 md:text-left">
             <Reveal>
-              <p className="font-pixel mb-4 text-xs text-[#00a9cc] md:text-sm">Hola, soy</p>
+              <p className="font-pixel mb-4 text-xs text-[#00708a] md:text-sm">Hola, soy</p>
               <h1 className="text-[clamp(2.6rem,7.5vw,6.5rem)] leading-[0.9] font-black tracking-tighter italic">
-                SEBASTIÁN
+                SEBASTIÁN{' '}
                 <br />
                 JARAMILLO
               </h1>
@@ -42,10 +48,12 @@ export default function Home() {
 
             <Reveal delay={0.1}>
               <ul className="mt-6 flex flex-col items-center gap-1 text-base font-medium text-[#343537]/70 md:flex-row md:flex-wrap md:items-center md:gap-3 md:text-xl">
+                {/* El separador va al final de cada rol (no al inicio del siguiente):
+                    si la línea se parte, el "|" nunca queda solo al comienzo. */}
                 {roles.map((role, i) => (
-                  <li key={role} className="flex items-center gap-3">
-                    {i > 0 && <span className="hidden text-[#00d4ff] md:inline" aria-hidden>|</span>}
+                  <li key={role} className="flex items-center gap-3 whitespace-nowrap">
                     {role}
+                    {i < roles.length - 1 && <span className="hidden text-[#00d4ff] md:inline" aria-hidden>|</span>}
                   </li>
                 ))}
               </ul>
@@ -69,15 +77,15 @@ export default function Home() {
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#343537] text-[#f2f2f3] shadow-md transition duration-300 group-hover:-translate-y-1 group-hover:bg-[#00d4ff] group-hover:text-[#343537] group-hover:shadow-[0_8px_20px_-6px_rgba(0,212,255,0.7)] group-focus-visible:ring-2 group-focus-visible:ring-[#00d4ff] group-focus-visible:ring-offset-2">
                       <Icon className="h-5 w-5" aria-hidden />
                     </span>
-                    <span className="text-xs font-medium text-[#343537]/60 transition-colors group-hover:text-[#343537]">
+                    <span className="text-xs font-medium text-[#343537]/75 transition-colors group-hover:text-[#343537]">
                       {label}
                     </span>
                   </a>
                 ))}
               </nav>
 
-              <p className="mt-10 text-xs text-[#343537]/50 md:text-sm">Trabajando en algo increíble. Vuelve pronto.</p>
-              <p className="font-pixel mt-2 text-[10px] text-[#343537]/35">© {new Date().getFullYear()} Sebastián Jaramillo</p>
+              <p className="mt-10 text-xs text-[#343537]/75 md:text-sm">Trabajando en algo increíble. Vuelve pronto.</p>
+              <p className="font-pixel mt-2 text-xs text-[#343537]/75">© {new Date().getFullYear()} Sebastián Jaramillo</p>
             </Reveal>
           </div>
 
@@ -89,6 +97,7 @@ export default function Home() {
               alt="Sebastián Jaramillo"
               fill
               sizes="(min-width: 768px) 40vw, 90vw"
+              priority
               className="object-contain object-bottom"
             />
           </Reveal>

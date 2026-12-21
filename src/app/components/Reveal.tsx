@@ -1,9 +1,10 @@
-'use client';
+import type { CSSProperties, ReactNode } from 'react';
 
-import { motion } from 'framer-motion';
-import type { ReactNode } from 'react';
-
-/** Aparece suavemente al entrar en pantalla al hacer scroll. */
+/**
+ * Entrada suave hecha solo con CSS (clase .reveal en globals.css).
+ * No depende de JavaScript: si el JS falla, el contenido igual se ve,
+ * y con prefers-reduced-motion aparece sin animación.
+ */
 export default function Reveal({
   children,
   delay = 0,
@@ -15,15 +16,14 @@ export default function Reveal({
   y?: number;
   className?: string;
 }) {
+  const style = {
+    '--reveal-y': `${y}px`,
+    animationDelay: `${delay}s`,
+  } as CSSProperties;
+
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.3 }}
-      transition={{ duration: 0.8, delay, ease: [0.2, 0.7, 0.2, 1] }}
-    >
+    <div className={className ? `reveal ${className}` : 'reveal'} style={style}>
       {children}
-    </motion.div>
+    </div>
   );
 }

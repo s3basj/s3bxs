@@ -3,7 +3,8 @@
 :root {
   --background: #f2f2f3;
   --foreground: #343537;
-  --accent: #00d4ff;
+  --accent: #00d4ff;      /* cian brillante: solo decorativo */
+  --accent-text: #00708a; /* cian para texto: ≥4.5:1 sobre el fondo claro */
 }
 
 @theme inline {
@@ -38,8 +39,9 @@ body {
 
 /* ---------- Entradas ---------- */
 
+/* Solo CSS: el contenido es visible aunque falle el JavaScript */
 @keyframes reveal {
-  from { opacity: 0; transform: translateY(18px); }
+  from { opacity: 0; transform: translateY(var(--reveal-y, 18px)); }
   to { opacity: 1; transform: none; }
 }
 
@@ -48,6 +50,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .reveal {
     animation: none;
   }
