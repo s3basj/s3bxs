@@ -105,6 +105,31 @@ header>*{pointer-events:auto}
 </style>
 <div id="reacts" hidden aria-label="Reacciones"></div>
 <div id="floats" aria-live="polite"></div>
+<style>
+#chatb{position:fixed;left:max(10px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);width:48px;height:48px;min-height:0;padding:0;border-radius:50%;background:var(--panel);backdrop-filter:blur(8px);display:grid;place-items:center;z-index:6}
+#chatb:hover{background:rgba(255,255,255,.16)}
+#chatn{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--a);color:#2a0b04;font-size:13px;line-height:20px}
+#chat{position:fixed;left:max(10px,env(safe-area-inset-left));top:142px;width:min(300px,calc(100vw - 80px));height:min(300px,calc(100dvh - 152px));display:flex;flex-direction:column;background:rgba(5,24,17,.92);backdrop-filter:blur(8px);border-radius:20px;z-index:8;overflow:hidden}
+#chat .top{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 0 14px;font-weight:600}
+#chatx{background:transparent;min-width:44px;padding:0;font-size:20px}
+#chatlog{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 14px 8px;font-size:15px}
+#chatlog p,#chatpeek p{margin:0 0 6px;overflow-wrap:anywhere}
+#chat b,#chatpeek b{margin-right:6px}
+#chatlog .empty{color:var(--mute)}
+#chatform{display:flex;gap:6px;padding:8px}
+#chatin{flex:1;min-height:44px;border:0;border-radius:14px;background:rgba(255,255,255,.12);padding:0 12px;font-size:16px}
+#chatin::placeholder{color:var(--mute)}
+#chatform button{padding:0 14px;border-radius:14px}
+#chatpeek{position:fixed;left:calc(max(10px,env(safe-area-inset-left)) + 58px);top:50%;transform:translateY(-50%);max-width:min(260px,calc(100vw - 150px));pointer-events:none;z-index:6;font-size:15px}
+#chatpeek p{background:var(--panel);border-radius:14px;padding:6px 12px;width:fit-content;max-width:100%}
+</style>
+<button id="chatb" type="button" hidden aria-label="Abrir el chat" title="Chat"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H11l-5 4v-4H4z"/></svg><span id="chatn" hidden></span></button>
+<div id="chatpeek" aria-live="polite"></div>
+<section id="chat" hidden aria-label="Chat">
+  <div class="top">Chat<button id="chatx" type="button" aria-label="Cerrar el chat">×</button></div>
+  <div id="chatlog" role="log"></div>
+  <form id="chatform" autocomplete="off"><input id="chatin" maxlength="140" placeholder="Escribe un mensaje" aria-label="Mensaje" enterkeyhint="send"><button class="go" type="submit">Enviar</button></form>
+</section>
 <div id="hud">
   <div id="msg">Cargando la torre…</div>
   <div id="tip">Mueve la mano despacio para tener pulso; rápido jala más fuerte pero tiembla. Si la línea se pone roja estás jalando duro y puedes arrastrar la torre. Gira la vista con clic derecho (en el celular, con dos dedos).</div>
@@ -789,6 +814,73 @@ function setLaserOpt(c, sz) {
   if (G.laser) publish(true);
 }
 
+// ---------------- chat ----------------
+// Cada quien manda con su presencia sus últimos mensajes numerados: si un envío se pierde, llega con el siguiente.
+const CHAT_KEEP = 5;
+const chat = { mine: [], n: 0, seen: {}, unread: 0, at: 0 };
+const cleanMsg = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 140) : '');
+function chatLine(who, seat, text) {
+  const p = document.createElement('p'), b = document.createElement('b');
+  b.textContent = who + ':';
+  b.style.color = seat === 'A' ? 'var(--a)' : seat === 'B' ? 'var(--b)' : 'var(--mute)';
+  p.append(b, text);   // siempre como texto, nunca como HTML
+  return p;
+}
+function chatAdd(who, seat, text, own) {
+  const log = $('chatlog');
+  log.querySelector('.empty')?.remove();
+  log.append(chatLine(who, seat, text));
+  while (log.children.length > 100) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+  if (own || !$('chat').hidden) return;
+  chat.unread++;
+  const peek = $('chatpeek'), p = chatLine(who, seat, text);
+  peek.append(p);
+  while (peek.children.length > 3) peek.firstChild.remove();
+  setTimeout(() => p.remove(), 6000);
+  chatBadge();
+}
+function chatBadge() {
+  $('chatn').hidden = !chat.unread; $('chatn').textContent = chat.unread > 9 ? '9+' : chat.unread;
+  $('chatb').setAttribute('aria-label', chat.unread ? `Abrir el chat, ${chat.unread} sin leer` : 'Abrir el chat');
+}
+function chatOpen(on) {
+  $('chat').hidden = !on; $('chatb').hidden = on || G.mode !== 'online';
+  if (!on) return;
+  chat.unread = 0; chatBadge(); $('chatpeek').replaceChildren();
+  $('chatlog').scrollTop = $('chatlog').scrollHeight;
+  $('chatin').focus();
+}
+function chatReset() {
+  Object.assign(chat, { mine: [], n: 0, seen: {}, unread: 0 });
+  const e = document.createElement('p'); e.className = 'empty'; e.textContent = 'Aún no hay mensajes.';
+  $('chatlog').replaceChildren(e); $('chatpeek').replaceChildren(); $('chatin').value = '';
+  chatBadge(); chatOpen(false);
+}
+function chatReceive(p) {
+  if (!Array.isArray(p.presence?.ch)) return;
+  const seat = p.presence.seat === 'A' || p.presence.seat === 'B' ? p.presence.seat : null;
+  for (const m of p.presence.ch.slice(-CHAT_KEEP)) {
+    if (!m || !Number.isInteger(m.n) || m.n <= (chat.seen[p.peer] || 0)) continue;
+    chat.seen[p.peer] = m.n;
+    const t = cleanMsg(m.t);
+    if (t) chatAdd(cleanName(p.presence.name) || (seat ? 'Jugador ' + seat : 'Alguien'), seat, t, false);
+  }
+}
+$('chatb').onclick = () => chatOpen(true);
+$('chatx').onclick = () => { chatOpen(false); $('chatb').focus(); };
+$('chatin').addEventListener('keydown', e => { if (e.key === 'Escape') $('chatx').click(); });
+$('chatform').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = cleanMsg($('chatin').value), now = performance.now();
+  if (!t || !G.r || now - chat.at < 400) return;   // sin spam; el texto se queda escrito
+  chat.at = now;
+  chat.mine = [...chat.mine, { n: ++chat.n, t }].slice(-CHAT_KEEP);
+  G.r.presence({ ch: chat.mine }).catch(() => {});
+  chatAdd(G.myName || (G.seat === 'A' || G.seat === 'B' ? 'Jugador ' + G.seat : 'Tú'), G.seat, t, true);
+  $('chatin').value = '';
+});
+
 $('left').onclick = () => { G.spin += Math.PI / 4; };
 $('right').onclick = () => { G.spin -= Math.PI / 4; };
 $('again').onclick = () => {
@@ -809,6 +901,7 @@ $('leave').onclick = () => {
   G.unsub.forEach(f => f()); G.unsub = [];
   G.r?.leave().catch(() => {});
   G.r = null; G.mode = null; G.seat = null; G.opp = null;
+  chatReset();
   history.replaceState(null, '', location.pathname);
   showLobby();
 };
@@ -931,6 +1024,7 @@ function onRoom(peers) {
   // reacciones de los demás (también de quien está mirando)
   for (const p of peers) {
     if (p.sameTab) continue;
+    chatReceive(p);
     const rx = p.presence?.rx;
     if (!rx || !Number.isInteger(rx.n)) continue;
     const seen = G.rxSeen[p.peer];
@@ -1006,6 +1100,7 @@ async function goOnline(raw) {
   G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false; G.synced = false;
   G.g = { gen: 0, turn: 0, over: false, loser: null, diff, score: { A: 0, B: 0 } };
   newGame(0);
+  chatReset();
   hideLobby();
   G.unsub.push(r.onPeers(ch => onRoom(ch.peers), () => { say('Se perdió la conexión con la sala'); }));
   G.unsub.push(r.onConnection(c => { G.connected = c; hud(); }));
