@@ -232,10 +232,18 @@ export class Sim {
     });
     return y;
   }
-  letGo(i) {   // modo normal: soltar el bloque donde está; debe quedar encima de la torre
+  letGo() {   // modo normal: soltar el bloque donde está; placed() dice después si quedó arriba
     this.release();
     this.wakeAll();
-    this.blocks[i].rest = this.topSurface(i) + this.blocks[i].half.y;
+  }
+  placed(i) {   // ¿quedó arriba? vale completar el piso de más arriba o empezar uno nuevo
+    return this.onTower(i) && this.pos(i).y > this.topSurface(i) - 0.5;
+  }
+  toHand(i) {   // el bloque se resbaló sin tumbar la torre: vuelve a la mano, encima de la torre
+    const rb = this.blocks[i].rb, p = { x: 0, y: this.topSurface(i) + 1.5, z: 0 };
+    rb.setTranslation(p, true); rb.setRotation(QX, true);
+    rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.grab(i, p);
   }
   release() {
     if (!this.held) return;
@@ -313,6 +321,9 @@ export class Sim {
   }
   fallen(skip = -1) {
     return this.blocks.some(({ rb, rest }, i) => i !== skip && rb.isEnabled() && rest - rb.translation().y > DROP);
+  }
+  fallenIn(arr, skip = -1) {   // lo mismo sobre un estado recibido; con más margen, para no acusar por un redondeo
+    return this.blocks.some(({ rest }, i) => i !== skip && rest - arr[i * 7 + 1] > DROP * 1.5);
   }
   calm() {
     return this.blocks.every(({ rb }) => {

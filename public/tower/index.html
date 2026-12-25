@@ -374,7 +374,9 @@ const G = {
   act: 'idle', held: -1, slot: null, slots: [], settleT: 0, pressing: false,
   names: { A: 'Jugador 1', B: 'Jugador 2' }, myName: '',
   opp: null, oppHeld: -1, targets: null, lastS: null, pubAt: 0, seatReady: false, flash: '', flashT: 0,
-  spin: 0, hover: -1, grabFrom: null, ptr: null, cur: null, laser: false, lzColor: 'r', lzSize: 2, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
+  spin: 0, hover: -1, grabFrom: null, turnEnds: null, calmT: 0,
+  synced: false, back: false, live: -1, baseOk: true, fellT: 0,   // en línea: ver «arbitraje»
+  ptr: null, cur: null, laser: false, lzColor: 'r', lzSize: 2, curs: {}, pubLater: 0, rx: { e: '', n: 0 }, rxSeen: {}, rxAt: 0, lift: 0, dragOff: null, pick: 'facil',
 };
 let sim = null, meshes = [];
 
@@ -401,6 +403,7 @@ function newGame(gen) {
   });
   G.act = G.g.over ? 'over' : 'idle';
   G.ptr = null; G.held = -1; G.targets = null; G.lastS = null; G.slot = null;
+  G.turnEnds = null; G.live = -1; G.baseOk = true; G.back = false; G.fellT = 0;
   syncFromSim(true);
 }
 
@@ -446,7 +449,7 @@ function lose() {
 function letGo() {   // modo normal: soltar el bloque que llevas
   if (G.act !== 'carry') return;
   sim.letGo(G.held);
-  G.act = 'settle'; G.settleT = 0; G.lift = 0; G.dragOff = null;
+  G.act = 'settle'; G.settleT = G.calmT = 0; G.lift = 0; G.dragOff = null;
   controls.enabled = true; dropMark.visible = false;
   hud();
 }
@@ -462,8 +465,19 @@ function setHandY(y) {
   sim.moveHand({ x: t.x, y, z: t.z });
   dragPlane.set(new THREE.Vector3(0, 1, 0), -sim.held.target.y);
 }
+function retryPlace() {   // el bloque se resbaló pero la torre sigue en pie: no se pierde, se vuelve a intentar
+  if (isNormal()) {
+    sim.toHand(G.held);
+    G.act = 'carry'; G.dragOff = { on: false };
+  } else {
+    sim.lift(G.held);
+    G.act = 'place'; pickSlot();
+  }
+  say('Se resbaló, pero la torre sigue en pie: colócalo otra vez');
+}
 function endTurn() {
   sim.recordRest();
+  G.turnEnds = null; G.live = -1; G.baseOk = true; G.back = false; G.fellT = 0;
   G.lastS = encodeMeshes();   // el estado final viaja con el cambio de turno
   G.ptr = null; G.held = -1; G.slot = null; G.act = 'idle';
   G.g = { ...G.g, turn: G.g.turn + 1 };
@@ -484,7 +498,7 @@ function pickSlot() {
 function drop() {
   if (!G.slot) return;
   sim.drop(G.held, G.slot);
-  G.act = 'settle'; G.settleT = 0; G.pressing = false;
+  G.act = 'settle'; G.settleT = G.calmT = 0; G.pressing = false;
   controls.enabled = true;
   ghosts.forEach(g => { g.visible = false; });
   hud();
@@ -551,7 +565,9 @@ stage.addEventListener('pointerdown', e => {
       say(sim.onTower(i) ? 'Los dos pisos de arriba no se tocan' : 'Ese bloque ya no está en la torre');
       return;
     }
-    G.grabFrom = blockEnds(i);
+    // se compara con el comienzo del turno: varios empujoncitos seguidos también cuentan
+    G.turnEnds ??= sim.blocks.map((_, k) => blockEnds(k));
+    G.grabFrom = G.turnEnds[i];
     startPull(i, h, e);
   } else if (G.act === 'paused') {
     // el bloque empezado sigue siendo tuyo: se puede volver a agarrar aunque ya esté medio afuera
@@ -622,7 +638,7 @@ function up(e) {
     sim.release();
     // si apenas lo tocaste (no se movió), puedes elegir otro; si ya lo empezaste a sacar, tienes que terminarlo
     // como en la mesa: si el bloque ya se corrió o se giró (≈2 mm de un bloque de verdad), es tuyo y hay que sacarlo
-    if (G.grabFrom && movedBy(G.held, G.grabFrom) < TOUCH_LOCK) { G.act = 'idle'; G.held = -1; say('Ni lo moviste: puedes elegir otro'); }
+    if (G.grabFrom && movedBy(G.held, G.grabFrom) < TOUCH_LOCK) { G.act = 'idle'; G.held = -1; say('Casi no lo moviste: puedes elegir otro'); }
     else G.act = 'paused';
     hud();
   } else if (G.act === 'place' && G.pressing) {
@@ -818,17 +834,66 @@ function publish(force) {
   G.pubAt = now;
   const p = { v: 1, seat: G.seat, since: G.since, name: G.myName || '', g: G.g,
     h: ['pull', 'paused', 'carry', 'place', 'settle'].includes(G.act) ? G.held : -1, rx: G.rx, c: G.cur, lz: G.laser ? { c: G.lzColor, s: G.lzSize } : false };
+  p.y = G.synced; p.oh = isAuth() ? -1 : G.live;
   if (isAuth() || force) p.s = isAuth() ? encodeMeshes() : (G.lastS || encodeMeshes());
   G.r.presence(p).catch(() => {});
 }
 
-function adopt(pg, s) {
+// ---- arbitraje ----
+// No hay servidor: cada navegador vigila al otro. Quien mira guarda la última torre que vio y el bloque en juego, así que
+// recargar la página no deshace la jugada; y solo acepta del otro lo que las reglas permiten.
+function check(p, pg) {   // devuelve la partida que se acepta, o null
+  if (!G.synced || G.seat === 'S' || !G.seat) return pg;
+  const from = p.presence.seat, act = activeSeat(), sc = scoreOf(G.g), mine = G.seat;
+  if (from === mine) return null;
+  const diff = from === 'A' ? pg.diff : cleanDiff(G.g.diff);
+  const win = { ...sc, [mine]: sc[mine] + 1 };
+  if (pg.gen === G.g.gen) {
+    if (G.g.over) return null;
+    if (act !== from) {   // en mi turno, el otro no puede avanzar ni decir que perdí, salvo que yo haya recargado a media jugada
+      return G.back && pg.turn === G.g.turn && pg.over && pg.loser === mine ? { ...pg, diff, score: { ...sc, [from]: sc[from] + 1 } } : null;
+    }
+    if (pg.turn === G.g.turn && pg.over && pg.loser === from) return { ...pg, diff, score: win };
+    if (pg.turn === G.g.turn + 1 && !pg.over) return { ...pg, loser: null, diff, score: sc };
+    return null;
+  }
+  // revancha: solo cuando la partida terminó (o si terminó perdiendo el otro y ese aviso no llegó)
+  if (pg.gen === G.g.gen + 1 && pg.turn <= 1 && (G.g.over || act === from)) {
+    const score = G.g.over ? sc : win;
+    if (!pg.over) return { ...pg, loser: null, diff, score };
+    if (pg.loser === from) return { ...pg, diff, score: { ...score, [mine]: score[mine] + 1 } };
+  }
+  return null;
+}
+function ruleLoss() {   // al otro se le cayó la torre y no lo reconoció
+  const loser = activeSeat(), w = other(loser), sc = scoreOf(G.g);
+  G.g = { ...G.g, over: true, loser, score: { ...sc, [w]: sc[w] + 1 } };
+  G.act = 'over'; G.fellT = 0;
+  publish(true); hud();
+}
+function referee(dt) {   // si vi caer la torre del otro y en 2,5 s no avisa que perdió (o se fue), pierde igual
+  const fell = G.mode === 'online' && G.synced && (G.seat === 'A' || G.seat === 'B') && !G.g.over &&
+    G.baseOk && G.targets && sim.fallenIn(G.targets, G.live);
+  G.fellT = fell ? G.fellT + dt : 0;
+  if (G.fellT > 2.5) ruleLoss();
+}
+function resume() {   // volví (o entré) en mi turno: sigo con la torre como iba y con el bloque que ya se había empezado
+  if (G.live < 0 || G.act !== 'idle' || G.g.over || !isAuth()) return;
+  const arr = Sim.decode(G.lastS);
+  if (arr) sim.apply(arr);
+  G.held = G.live; G.live = -1; G.grabFrom = null; G.act = 'paused';
+  sim.wakeAll();
+  publish(true); hud();
+}
+
+function adopt(pg, s, held = -1) {
   const genChanged = pg.gen !== G.g.gen;
   G.g = pg;
   if (genChanged) newGame(pg.gen);
   const arr = Sim.decode(s);
   if (arr) { sim.apply(arr); G.targets = arr; lerpToTargets(0, true); G.lastS = s; }
   G.ptr = null; G.act = G.g.over ? 'over' : 'idle'; G.held = -1; G.slot = null; G.pressing = false;
+  G.turnEnds = null; G.live = held; G.baseOk = held < 0; G.back = false; G.fellT = 0;
   G.lift = 0; G.dragOff = null; dropMark.visible = false;
   controls.enabled = true;
   ghosts.forEach(g => { g.visible = false; });
@@ -843,7 +908,8 @@ function resolveSeat(peers) {
     const t = typeof p.presence?.since === 'number' ? p.presence.since : 0;
     return t < G.since || (t === G.since && me && p.peer < me.peer);
   };
-  if ((G.seat === 'A' || G.seat === 'B') && holders(G.seat).some(beats)) G.seat = null;
+  const firm = G.opp && Date.now() - G.since > 10000;   // ya jugando, nadie que llegue después te quita el puesto
+  if ((G.seat === 'A' || G.seat === 'B') && !firm && holders(G.seat).some(beats)) G.seat = null;
   if (!G.seat || G.seat === 'S') {
     const free = ['A', 'B'].find(s => !holders(s).length);
     const ns = free || 'S';
@@ -883,16 +949,43 @@ function onRoom(peers) {
   const host = G.seat !== 'A' && players.find(p => p.presence.seat === 'A');
   const hg = host && cleanG(host.presence.g);
   if (hg && hg.gen === G.g.gen && hg.diff !== cleanDiff(G.g.diff) && G.act === 'idle') G.g = { ...G.g, diff: hg.diff };
-  for (const p of players) {
-    const pg = cleanG(p.presence.g);
-    if (pg && newer(pg, G.g) && typeof p.presence.s === 'string') adopt(pg, p.presence.s);
+  const blockNo = v => (Number.isInteger(v) && v >= 0 && v < N ? v : -1);
+  if (!G.synced && players.length) {
+    // recién llegado: la partida es la que ya tiene el otro, incluida la jugada a medias
+    let best = null;
+    for (const p of players) {
+      const pg = p.presence.y === true && typeof p.presence.s === 'string' && cleanG(p.presence.g);
+      if (pg && (!best || newer(pg, best.pg))) best = { pg, p };
+    }
+    G.synced = true;
+    if (best) {
+      const h = blockNo(best.p.presence.h);
+      adopt(best.pg, best.p.presence.s, h >= 0 ? h : blockNo(best.p.presence.oh));
+      G.back = G.live >= 0;   // solo si había una jugada a medias
+    } else publish(true);
   }
+  for (const p of players) {
+    if (p.presence.y !== true) continue;   // aún no sabe cómo va la partida
+    const raw = cleanG(p.presence.g);
+    const pg = raw && newer(raw, G.g) && typeof p.presence.s === 'string' ? check(p, raw) : null;
+    if (!pg) continue;
+    const arr = Sim.decode(p.presence.s);
+    if (!arr) continue;
+    // dice que terminó su turno, pero la torre que manda está caída
+    if (G.seat !== 'S' && G.baseOk && pg.gen === G.g.gen && !pg.over && sim.fallenIn(arr)) { ruleLoss(); continue; }
+    adopt(pg, p.presence.s);
+  }
+  resume();
   if (!isAuth()) {
-    const src = players.find(p => p.presence.seat === activeSeat());
+    const src = players.find(p => p.presence.seat === activeSeat() && p.presence.y === true);
     const live = src && same(cleanG(src.presence.g), G.g);
     if (live && typeof src.presence.s === 'string' && src.presence.s !== G.lastS) {
       const arr = Sim.decode(src.presence.s);
       if (arr) { G.targets = arr; G.lastS = src.presence.s; }
+    }
+    if (live && !G.g.over) {
+      G.live = blockNo(src.presence.h);
+      G.r?.stash({ s: G.lastS, oh: G.live });   // listo para dárselo a quien vuelva a entrar
     }
     G.oppHeld = live && Number.isInteger(src.presence.h) && src.presence.h >= 0 && src.presence.h < N ? src.presence.h : -1;
   }
@@ -910,7 +1003,7 @@ async function goOnline(raw) {
   const urlDiff = new URLSearchParams(location.search).get('nivel');
   const diff = cleanDiff(urlDiff || G.pick);
   history.replaceState(null, '', `${location.pathname}?sala=${code}&nivel=${diff}`);
-  G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false;
+  G.mode = 'online'; G.code = code; G.r = r; G.seat = null; G.since = Date.now(); G.seatReady = false; G.synced = false;
   G.g = { gen: 0, turn: 0, over: false, loser: null, diff, score: { A: 0, B: 0 } };
   newGame(0);
   hideLobby();
@@ -1038,8 +1131,10 @@ function frame(now) {
           } else if (sim.fallen(G.held)) lose();
         } else if (G.act === 'settle') {
           G.settleT += dt;
-          if (sim.fallen()) lose();
-          else if ((G.settleT > 0.9 && sim.calm()) || G.settleT > 5) endTurn();
+          G.calmT = sim.calm() ? G.calmT + dt : 0;
+          // solo se pierde si cae otro bloque. El turno no pasa mientras la torre se mueve: si se está cayendo, es de quien jugó
+          if (sim.fallen(G.held)) lose();
+          else if ((G.settleT > 0.9 && G.calmT > 0.4) || G.settleT > 20) { if (sim.placed(G.held)) endTurn(); else retryPlace(); }
         } else if (G.act === 'idle' && sim.awake() && sim.fallen()) lose();
       }
       syncFromSim();
@@ -1060,6 +1155,7 @@ function frame(now) {
       if (G.mode === 'online' && (G.act !== 'idle' || sim.awake() || G.g.over)) publish(false);
     } else {
       lerpToTargets(dt, false);
+      referee(dt);
     }
     // línea del dedo
     const h = sim.held;
@@ -1159,7 +1255,7 @@ $('dnormal').onclick = () => setPick('normal');
 // ---------------- sala en línea: conexión directa entre los dos navegadores (PeerJS) ----------------
 // Imita lo que el juego necesita de una sala: presencia de cada jugador, lista de participantes y estado de conexión.
 // El primero que entra con un código queda de anfitrión; el segundo se conecta a él.
-const PREFIX = 'derrumbe-s3bxs-';
+const PREFIX = 'derrumbe-s3bxs-2-';   // el número cambia cuando cambia lo que se mandan: versiones distintas no se mezclan
 // Dos vías a la vez para que la sala funcione en cualquier red:
 //  1) directa entre navegadores (WebRTC con PeerJS): rápida, pero falla en algunas redes (datos móviles, ciertos routers);
 //  2) un servidor público de mensajes (MQTT por WebSocket) que reenvía todo: funciona en cualquier red.
@@ -1276,6 +1372,7 @@ function joinRoom(room) {
         if (!sendT) sendT = setTimeout(flush, 33);
         return Promise.resolve();
       },
+      stash(patch) { Object.assign(me.presence, patch); },   // sin enviar: sale con el próximo mensaje
       peers: list,
       onPeers(fn) { peerFns.add(fn); setTimeout(() => fn({ peers: list(), joined: list(), left: [], updated: [] }), 0); return () => peerFns.delete(fn); },
       onConnection(fn) { connFns.add(fn); setTimeout(() => fn(connected), 0); return () => connFns.delete(fn); },
